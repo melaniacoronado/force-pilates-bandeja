@@ -6,10 +6,78 @@ import { sesionesFromPaquete } from "@/lib/sesiones";
 import type { Package, PaymentMethod, ClassType } from "@/lib/catalog";
 
 /**
- * Confirma una acción pendiente.
- * Recibe los datos editados por el usuario en el form (pueden diferir
- * del parsed_data original — el usuario es la fuente de verdad).
+ * Resultado del resolver — viene de la vista clients_with_active_package
  */
+export interface ClientMatch {
+  id: string;
+  nombre: string;
+  apellido: string;
+  email: string;
+  paquete_activo: string | null;
+  sesiones_restantes: number | null;
+  paquete_vence: string | null;
+}
+
+/**
+ * Busca clientes por nombre con scoring fuzzy.
+ * - Tokeniza el nombre crudo del mensaje
+ * - Busca cualquier match en nombre/apellido/email
+ * - Sortea por número de tokens que matchean (best match first)
+ */
+export async function resolveClientByName(
+  rawName: string
+): Promise<ClientMatch[]> {
+  const supabase = createServiceClient();
+  const cleaned = rawName.trim();
+  if (!cleaned) return [];
+
+  const tokens = cleaned
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((t) => t.toLowerCase());
+
+  if (tokens.length === 0) return [];
+
+  // Construye OR conditions — cualquier token en cualquier campo
+  const conditions: string[] = [];
+  for (const t of tokens) {
+    const escaped = t.replace(/[%_\\]/g, "\\$&");
+    conditions.push(`nombre.ilike.%${escaped}%`);
+    conditions.push(`apellido.ilike.%${escaped}%`);
+    conditions.push(`email.ilike.%${escaped}%`);
+  }
+
+  const { data, error } = await supabase
+    .from("clients_with_active_package")
+    .select(
+      "id, nombre, apellido, email, paquete_activo, sesiones_restantes, paquete_vence"
+    )
+    .or(conditions.join(","));
+
+  if (error) {
+    console.error("resolveClientByName error:", error);
+    return [];
+  }
+
+  // Score: cuántos tokens del input matchean nombre/apellido/email
+  const scored = (data ?? []).map((c) => {
+    const fullStr = `${c.nombre} ${c.apellido} ${c.email}`.toLowerCase();
+    const score = tokens.reduce(
+      (acc, t) => acc + (fullStr.includes(t) ? 1 : 0),
+      0
+    );
+    return { client: c as ClientMatch, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+
+  // Filtra los que tengan score 0 (no match real, basura del OR)
+  return scored.filter((s) => s.score > 0).map((s) => s.client);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// CONFIRMAR / DESCARTAR
+// ════════════════════════════════════════════════════════════════════════════
 
 interface ConfirmClientPayload {
   type: "cliente";
@@ -20,7 +88,7 @@ interface ConfirmClientPayload {
 
 interface ConfirmMembershipPayload {
   type: "membresia";
-  cliente_id: string; // resuelto en UI
+  cliente_id: string;
   paquete: Package;
   precio: number;
   metodo_pago: PaymentMethod;
@@ -30,8 +98,8 @@ interface ConfirmReservationPayload {
   type: "reserva";
   cliente_id: string;
   clase: ClassType;
-  fecha: string; // ISO YYYY-MM-DD
-  hora: string; // HH:mm
+  fecha: string;
+  hora: string;
 }
 
 type ConfirmPayload =
@@ -68,29 +136,50 @@ export async function confirmAction(
     }
 
     if (payload.type === "reserva") {
-      // Por ahora solo registramos en pending_actions como confirmada.
-      // Cuando exista el ejecutor de FitTune, aquí va la llamada real.
-      // Y se descuenta una sesión del paquete activo.
+      // Buscar paquete activo del cliente
+      const today = new Date().toISOString().slice(0, 10);
       const { data: activeMembership } = await supabase
         .from("memberships")
         .select("*")
         .eq("client_id", payload.cliente_id)
-        .gte("fecha_fin", new Date().toISOString().slice(0, 10))
+        .gte("fecha_fin", today)
         .order("fecha_fin", { ascending: false })
         .limit(1)
         .maybeSingle();
 
       if (!activeMembership) {
-        return { ok: false, error: "El cliente no tiene paquete activo" };
+        return {
+          ok: false,
+          error: "El cliente no tiene paquete activo",
+        };
       }
 
-      // Descontar una sesión si no es Ilimitado
+      // Si no es Ilimitado, verifica que queden sesiones
       if (activeMembership.paquete !== "Ilimitado") {
-        await supabase
-          .from("memberships")
-          .update({ sesiones_usadas: (activeMembership.sesiones_usadas ?? 0) + 1 })
-          .eq("id", activeMembership.id);
+        const restantes =
+          (activeMembership.sesiones_totales ?? 0) -
+          (activeMembership.sesiones_usadas ?? 0);
+        if (restantes <= 0) {
+          return {
+            ok: false,
+            error: "El paquete del cliente ya no tiene sesiones disponibles",
+          };
+        }
       }
+
+      // Descontar una sesión (excepto Ilimitado)
+      if (activeMembership.paquete !== "Ilimitado") {
+        const { error: updErr } = await supabase
+          .from("memberships")
+          .update({
+            sesiones_usadas: (activeMembership.sesiones_usadas ?? 0) + 1,
+          })
+          .eq("id", activeMembership.id);
+        if (updErr) throw updErr;
+      }
+
+      // En el futuro aquí va la llamada a FitTune para crear la reserva real.
+      // Por ahora solo registramos la confirmación en pending_actions.
     }
 
     // Marcar acción como confirmada
@@ -132,33 +221,4 @@ export async function discardAction(
 
   revalidatePath("/bandeja");
   return { ok: true };
-}
-
-/**
- * Resuelve un nombre crudo (ej: "Mariana López") a un client_id.
- * Devuelve array de matches por si hay ambigüedad (3 Pablos).
- */
-export async function resolveClientByName(rawName: string) {
-  const supabase = createServiceClient();
-  const tokens = rawName
-    .trim()
-    .split(/\s+/)
-    .map((t) => t.toLowerCase());
-
-  if (tokens.length === 0) return [];
-
-  // Buscar por nombre o apellido que contenga cualquiera de los tokens
-  const { data } = await supabase
-    .from("clients_with_active_package")
-    .select("*")
-    .or(
-      tokens
-        .map(
-          (t) =>
-            `nombre.ilike.%${t}%,apellido.ilike.%${t}%,email.ilike.%${t}%`
-        )
-        .join(",")
-    );
-
-  return data ?? [];
 }
