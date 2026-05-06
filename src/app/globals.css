@@ -55,8 +55,14 @@
   .font-serif { font-feature-settings: "liga" 1; }
 }
 
-/* Custom utility */
+/* Custom utilities */
 .smart-fill {
   background: linear-gradient(transparent 60%, hsla(36, 36%, 62%, 0.18) 60%);
   font-weight: 500;
+}
+
+@layer components {
+  .form-input {
+    @apply w-full px-3 py-2.5 border border-input rounded-lg bg-card text-foreground transition focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-sm;
+  }
 }

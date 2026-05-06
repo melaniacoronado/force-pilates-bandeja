@@ -1,14 +1,12 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 import { CLASSES, PACKAGES, PAYMENT_METHODS } from "./catalog";
 import type { Channel, ParsedAction, ParseResult } from "./types";
 
-const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY!,
-});
+const genAI = new GoogleGenerativeAI(process.env.GOOGLE_AI_API_KEY!);
 
 /**
- * Prompt del sistema. Le pasamos el catálogo completo de Force como
- * fuente de verdad para que la IA sepa qué valores son válidos.
+ * Prompt del sistema. Pasamos el catálogo completo de Force como
+ * fuente de verdad para que Gemini sepa qué valores son válidos.
  */
 const SYSTEM_PROMPT = `Eres el parser de mensajes de Force Pilates Studio.
 
@@ -66,16 +64,13 @@ Campos: cliente_nombre, clase, fecha, hora
 ## FORMATO DE SALIDA (estricto)
 
 Para cliente:
-\`\`\`json
 {
   "intent": "cliente",
   "data": { "nombre": "Pablo", "apellido": "Fernández", "email": "pablo@gmail.com" },
   "warnings": []
 }
-\`\`\`
 
 Para membresía:
-\`\`\`json
 {
   "intent": "membresia",
   "data": {
@@ -87,10 +82,8 @@ Para membresía:
   },
   "warnings": ["precio no especificado"]
 }
-\`\`\`
 
 Para reserva:
-\`\`\`json
 {
   "intent": "reserva",
   "data": {
@@ -102,9 +95,17 @@ Para reserva:
   },
   "warnings": []
 }
-\`\`\`
 
-Responde SOLO con el JSON, sin markdown ni backticks.`;
+Responde SOLO con el JSON.`;
+
+const model = genAI.getGenerativeModel({
+  model: "gemini-2.5-flash",
+  systemInstruction: SYSTEM_PROMPT,
+  generationConfig: {
+    responseMimeType: "application/json",
+    temperature: 0.1,
+  },
+});
 
 export async function parseMessage(
   rawMessage: string,
@@ -119,28 +120,19 @@ Mensaje a parsear:
 ${rawMessage}
 """`;
 
-  const response = await anthropic.messages.create({
-    model: "claude-sonnet-4-6",
-    max_tokens: 1024,
-    system: SYSTEM_PROMPT,
-    messages: [{ role: "user", content: userPrompt }],
-  });
-
-  const textBlock = response.content.find((b) => b.type === "text");
-  const rawText = textBlock?.type === "text" ? textBlock.text.trim() : "";
-
-  // Limpia posibles backticks aunque pidamos que no los ponga
-  const cleaned = rawText
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
+  const result = await model.generateContent(userPrompt);
+  const rawText = result.response.text().trim();
 
   let parsed: ParsedAction | null = null;
   let intent: ParseResult["intent"] = "unknown";
 
   try {
-    const obj = JSON.parse(cleaned);
-    if (obj.intent === "cliente" || obj.intent === "membresia" || obj.intent === "reserva") {
+    const obj = JSON.parse(rawText);
+    if (
+      obj.intent === "cliente" ||
+      obj.intent === "membresia" ||
+      obj.intent === "reserva"
+    ) {
       intent = obj.intent;
       parsed = {
         type: obj.intent,
@@ -149,7 +141,7 @@ ${rawMessage}
       } as ParsedAction;
     }
   } catch (err) {
-    console.error("Parser JSON error:", err, "raw:", cleaned);
+    console.error("Parser JSON error:", err, "raw:", rawText);
   }
 
   return {
@@ -157,6 +149,6 @@ ${rawMessage}
     parsed,
     rawMessage,
     channel,
-    rawResponse: cleaned,
+    rawResponse: rawText,
   };
 }

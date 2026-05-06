@@ -16,7 +16,7 @@ con un click.
 
 - **Next.js 14** (App Router) + **TypeScript** + **Tailwind** + **shadcn/ui**
 - **Supabase** (Postgres + auth + Realtime)
-- **Anthropic Claude API** (parser de mensajes en lenguaje natural)
+- **Google Gemini API** (parser de mensajes en lenguaje natural — tier gratis)
 - **WhatsApp Business API** (Meta Cloud API) — webhook que recibe reenvíos
 
 ---
@@ -53,11 +53,16 @@ npx shadcn@latest add button card input label select badge tabs dialog
    - `anon public` → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `service_role` → `SUPABASE_SERVICE_ROLE_KEY` (⚠️ secreto)
 
-### 4. Generar Anthropic API key
+### 4. Generar Google AI Studio API key (Gemini)
 
-1. Ve a [console.anthropic.com](https://console.anthropic.com/settings/keys).
-2. Create Key → cópiala.
-3. Ponla en `.env.local` como `ANTHROPIC_API_KEY`.
+1. Ve a [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+2. Sign in con tu cuenta Google.
+3. **Create API key** → "Create API key in new project".
+4. Copia la key (empieza con `AIza...`).
+5. Ponla en `.env.local` como `GOOGLE_AI_API_KEY`.
+
+> **Costo:** $0. Tier gratis cubre 1,500 requests/día y 1M tokens/min — más
+> que suficiente para Force. No requiere tarjeta de crédito.
 
 ### 5. Configurar WhatsApp Business API
 

@@ -60,7 +60,7 @@ create table memberships (
 );
 
 create index idx_memberships_client on memberships (client_id);
-create index idx_memberships_active on memberships (client_id, fecha_fin) where fecha_fin >= current_date;
+create index idx_memberships_fecha_fin on memberships (fecha_fin desc);
 
 -- ============================================================================
 -- TABLA: pending_actions (la bandeja)
@@ -129,6 +129,12 @@ left join lateral (
 ) m on true;
 
 -- ============================================================================
+-- REALTIME (para que el frontend reciba inserts en vivo)
+-- ============================================================================
+
+alter publication supabase_realtime add table pending_actions;
+
+-- ============================================================================
 -- ROW LEVEL SECURITY (auth simple para Fátima como única usuaria)
 -- ============================================================================
 
@@ -146,6 +152,11 @@ create policy "authenticated_full_access" on memberships
 
 create policy "authenticated_full_access" on pending_actions
   for all to authenticated using (true) with check (true);
+
+-- DEV: permite que el browser sin login (anon) reciba eventos de Realtime
+-- en pending_actions. Restringir cuando entre auth real para Fátima.
+create policy "anon_read_pending" on pending_actions
+  for select to anon using (true);
 
 -- El service role (usado por el webhook) bypassa RLS automáticamente.
 
