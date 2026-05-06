@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Background and surfaces */
+    --background: 48 33% 96%;       /* #f7f6f1 cream */
+    --foreground: 240 50% 8%;       /* #0a0a1f deep ink */
+
+    --card: 0 0% 100%;
+    --card-foreground: 240 50% 8%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 50% 8%;
+
+    /* Force brand */
+    --primary: 240 76% 29%;         /* #111184 */
+    --primary-foreground: 0 0% 100%;
+    --primary-soft: 240 50% 93%;    /* #e7e7f4 */
+    --primary-tint: 240 50% 97%;    /* #f4f4fb */
+
+    --gold: 36 36% 62%;             /* #c5a572 */
+    --gold-soft: 36 50% 92%;        /* #f5efe2 */
+
+    --secondary: 240 5% 95%;
+    --secondary-foreground: 240 50% 8%;
+
+    --muted: 240 5% 95%;
+    --muted-foreground: 240 4% 47%; /* #7c7c8f */
+
+    --accent: 240 50% 97%;
+    --accent-foreground: 240 76% 29%;
+
+    --destructive: 0 70% 42%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 152 84% 26%;         /* #0a7a4a */
+    --warning: 31 91% 36%;          /* #b45309 */
+
+    --border: 240 14% 92%;
+    --input: 240 14% 92%;
+    --ring: 240 76% 29%;
+
+    --radius: 0.625rem;
+  }
+}
+
+@layer base {
+  * { @apply border-border; }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1, "ss01" 1;
+  }
+  .font-serif { font-feature-settings: "liga" 1; }
+}
+
+/* Custom utility */
+.smart-fill {
+  background: linear-gradient(transparent 60%, hsla(36, 36%, 62%, 0.18) 60%);
+  font-weight: 500;
+}
