@@ -43,11 +43,15 @@ export async function POST(req: NextRequest) {
     return new NextResponse("Bad JSON", { status: 400 });
   }
 
-  // Acuse de recibo inmediato — Meta marca como fallido si tarda > 5s.
-  // Procesamos en segundo plano (fire-and-forget).
-  void processPayload(payload).catch((err) =>
-    console.error("processPayload error:", err)
-  );
+  // Esperamos el procesamiento porque en Vercel serverless el "fire and forget"
+  // puede matar la función antes de terminar. Gemini + Supabase total ~3s,
+  // bien dentro del timeout de Meta (~5s).
+  try {
+    await processPayload(payload);
+  } catch (err) {
+    console.error("[webhook] processPayload error:", err);
+    // Aún devolvemos 200 a Meta para que no reintente — el error queda en logs
+  }
 
   return NextResponse.json({ ok: true });
 }
@@ -58,24 +62,30 @@ export async function POST(req: NextRequest) {
 
 async function processPayload(payload: WhatsAppWebhookPayload) {
   const supabase = createServiceClient();
+  console.log("[webhook] processing payload, entries:", payload.entry?.length);
 
   for (const entry of payload.entry ?? []) {
     for (const change of entry.changes ?? []) {
       const messages = change.value?.messages ?? [];
+      console.log("[webhook] messages in change:", messages.length);
 
       for (const msg of messages) {
-        // Solo procesamos mensajes de texto y forwardeados
-        if (msg.type !== "text") continue;
+        if (msg.type !== "text") {
+          console.log("[webhook] skipping non-text message:", msg.type);
+          continue;
+        }
         const text = msg.text?.body ?? "";
         if (!text.trim()) continue;
 
+        console.log("[webhook] parsing message:", text.slice(0, 80));
+
         try {
           const result = await parseMessage(text, "whatsapp");
+          console.log("[webhook] parser intent:", result.intent);
 
           if (result.intent === "unknown" || !result.parsed) {
-            // Aún así guardamos para debug / re-procesar luego
-            await supabase.from("pending_actions").insert({
-              type: "cliente", // placeholder; UI puede filtrar status='error'
+            const { error } = await supabase.from("pending_actions").insert({
+              type: "cliente",
               channel: "whatsapp",
               raw_message: text,
               parsed_data: { rawResponse: result.rawResponse },
@@ -83,19 +93,30 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
               status: "error",
               fitune_error: "Parser no detectó intent",
             });
+            if (error) console.error("[webhook] insert error (unknown):", error);
             continue;
           }
 
-          await supabase.from("pending_actions").insert({
-            type: result.parsed.type,
-            channel: "whatsapp",
-            raw_message: text,
-            parsed_data: result.parsed.data,
-            warnings: result.parsed.warnings,
-            status: "pending",
-          });
+          const { data, error } = await supabase
+            .from("pending_actions")
+            .insert({
+              type: result.parsed.type,
+              channel: "whatsapp",
+              raw_message: text,
+              parsed_data: result.parsed.data,
+              warnings: result.parsed.warnings,
+              status: "pending",
+            })
+            .select()
+            .single();
+
+          if (error) {
+            console.error("[webhook] insert error:", error);
+          } else {
+            console.log("[webhook] inserted pending_action id:", data?.id);
+          }
         } catch (err) {
-          console.error("Error parsing message:", err);
+          console.error("[webhook] parser/insert exception:", err);
         }
       }
     }
