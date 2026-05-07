@@ -1,6 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { CLASSES, PACKAGES, PAYMENT_METHODS } from "./catalog";
-import type { Channel, ParsedAction, ParseResult } from "./types";
+import { CLASSES, PACKAGES, PAYMENT_METHODS, type Channel } from "./catalog";
+import type { ParsedAction, ParseResult } from "./types";
 
 const genAI = new GoogleGenerativeAI(process.env.GOOGLE_AI_API_KEY!);
 
