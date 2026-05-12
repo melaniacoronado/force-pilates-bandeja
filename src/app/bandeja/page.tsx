@@ -6,10 +6,6 @@ import type { PendingActionRow } from "@/lib/types";
 // Realtime se encarga del resto en el cliente.
 export const dynamic = "force-dynamic";
 
-// Playwright puede tardar hasta 30s en login + navegar + ejecutar.
-// Vercel Pro permite hasta 60s por función.
-export const maxDuration = 60;
-
 export default async function BandejaPage() {
   const supabase = createServiceClient();
 
