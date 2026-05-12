@@ -11,8 +11,8 @@
  */
 
 import type { Package, PaymentMethod, ClassType } from "@/lib/catalog";
-import { getBrowser } from "./browser";
-import { loginFitune } from "./auth";
+import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
+import { ensureFituneSession } from "./auth";
 
 const BASE = "https://admin.fitune.io";
 
@@ -36,11 +36,11 @@ export interface CrearClientePayload {
 export async function crearCliente(
   payload: CrearClientePayload
 ): Promise<FituneResult> {
-  const browser = await getBrowser();
-  const page = await browser.newPage();
+  const { browser, context } = await getAuthenticatedContext();
+  const page = await context.newPage();
 
   try {
-    await loginFitune(page);
+    await ensureFituneSession(page);
 
     console.log("[fitune:crearCliente] Navegando al formulario...");
     await page.goto(`${BASE}/app/clients/single_invite`, {
@@ -81,6 +81,9 @@ export async function crearCliente(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[fitune:crearCliente] Error:", msg);
+    if (err instanceof FituneSessionExpiredError) {
+      return { ok: false, error: "Sesión FitTune expirada", detail: msg };
+    }
     return { ok: false, error: "Error creando cliente en FitTune", detail: msg };
   } finally {
     await browser.close();
@@ -115,11 +118,11 @@ const METODO_LABEL: Record<PaymentMethod, string> = {
 export async function asignarMembresia(
   payload: AsignarMembresiaPayload
 ): Promise<FituneResult> {
-  const browser = await getBrowser();
-  const page = await browser.newPage();
+  const { browser, context } = await getAuthenticatedContext();
+  const page = await context.newPage();
 
   try {
-    await loginFitune(page);
+    await ensureFituneSession(page);
 
     // Buscar al cliente en Contactos
     console.log("[fitune:asignarMembresia] Buscando cliente:", payload.cliente_nombre_completo);
@@ -184,6 +187,9 @@ export async function asignarMembresia(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[fitune:asignarMembresia] Error:", msg);
+    if (err instanceof FituneSessionExpiredError) {
+      return { ok: false, error: "Sesión FitTune expirada", detail: msg };
+    }
     return {
       ok: false,
       error: "Error asignando membresía en FitTune",
@@ -228,11 +234,11 @@ function to12h(hora24: string): string {
 export async function registrarReserva(
   payload: RegistrarReservaPayload
 ): Promise<FituneResult> {
-  const browser = await getBrowser();
-  const page = await browser.newPage();
+  const { browser, context } = await getAuthenticatedContext();
+  const page = await context.newPage();
 
   try {
-    await loginFitune(page);
+    await ensureFituneSession(page);
 
     // Navegar al calendario en la fecha correcta
     const calendarUrl = `${BASE}/app/calendar?date=${payload.fecha}&tab=1`;
@@ -308,6 +314,9 @@ export async function registrarReserva(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[fitune:registrarReserva] Error:", msg);
+    if (err instanceof FituneSessionExpiredError) {
+      return { ok: false, error: "Sesión FitTune expirada", detail: msg };
+    }
     return {
       ok: false,
       error: "Error registrando reserva en FitTune",
