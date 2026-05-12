@@ -22,6 +22,9 @@ interface Props {
 type Filter = "all" | "cliente" | "membresia" | "reserva";
 
 export function BandejaClient({ initialActions, initialCounts }: Props) {
+  // 🔍 Diagnóstico — visible en browser console (F12 → Console)
+  console.log("[BandejaClient] initialActions recibidos:", initialActions?.length ?? "undefined", initialActions);
+
   const [actions, setActions] = useState<PendingActionRow[]>(initialActions);
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -95,6 +98,10 @@ export function BandejaClient({ initialActions, initialCounts }: Props) {
 
   return (
     <div className="container mx-auto max-w-4xl px-6 py-10">
+      {/* 🔍 DEBUG TEMPORAL — borrar después */}
+      <div className="fixed bottom-4 right-4 z-50 bg-black text-white text-xs rounded-lg px-3 py-2 font-mono shadow-xl">
+        SSR props: {initialActions.length} | state: {actions.length}
+      </div>
       {/* TOP BAR */}
       <header className="flex items-center justify-between pb-6 border-b border-border mb-8">
         <div className="flex items-center gap-3">
