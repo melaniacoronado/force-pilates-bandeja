@@ -4,6 +4,11 @@ import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
 import { sesionesFromPaquete } from "@/lib/sesiones";
 import type { Package, PaymentMethod, ClassType } from "@/lib/catalog";
+import {
+  crearCliente,
+  asignarMembresia,
+  registrarReserva,
+} from "@/lib/fitune/executor";
 
 /**
  * Resultado del resolver — viene de la vista clients_with_active_package
@@ -121,9 +126,27 @@ export async function confirmAction(
         email: payload.email.toLowerCase(),
       });
       if (error) throw error;
+
+      // Ejecutar en FitTune
+      const fituneResult = await crearCliente({
+        nombre: payload.nombre,
+        apellido: payload.apellido,
+        email: payload.email.toLowerCase(),
+      });
+      if (!fituneResult.ok) {
+        console.warn("[confirmAction] FitTune crearCliente falló:", fituneResult.error, fituneResult.detail);
+        // No lanzamos error — Supabase ya registró, Fátima puede hacer el alta en FitTune manualmente
+      }
     }
 
     if (payload.type === "membresia") {
+      // Obtener nombre completo del cliente para FitTune
+      const { data: clientData } = await supabase
+        .from("clients")
+        .select("nombre, apellido")
+        .eq("id", payload.cliente_id)
+        .single();
+
       const { error } = await supabase.from("memberships").insert({
         client_id: payload.cliente_id,
         paquete: payload.paquete,
@@ -133,6 +156,18 @@ export async function confirmAction(
         sesiones_usadas: 0,
       });
       if (error) throw error;
+
+      // Ejecutar en FitTune
+      if (clientData) {
+        const fituneResult = await asignarMembresia({
+          cliente_nombre_completo: `${clientData.nombre} ${clientData.apellido}`,
+          paquete: payload.paquete,
+          metodo_pago: payload.metodo_pago,
+        });
+        if (!fituneResult.ok) {
+          console.warn("[confirmAction] FitTune asignarMembresia falló:", fituneResult.error, fituneResult.detail);
+        }
+      }
     }
 
     if (payload.type === "reserva") {
@@ -178,8 +213,25 @@ export async function confirmAction(
         if (updErr) throw updErr;
       }
 
-      // En el futuro aquí va la llamada a FitTune para crear la reserva real.
-      // Por ahora solo registramos la confirmación en pending_actions.
+      // Obtener nombre completo del cliente para FitTune
+      const { data: clientData } = await supabase
+        .from("clients")
+        .select("nombre, apellido")
+        .eq("id", payload.cliente_id)
+        .single();
+
+      // Ejecutar reserva en FitTune
+      if (clientData) {
+        const fituneResult = await registrarReserva({
+          cliente_nombre_completo: `${clientData.nombre} ${clientData.apellido}`,
+          clase: payload.clase,
+          fecha: payload.fecha,
+          hora: payload.hora,
+        });
+        if (!fituneResult.ok) {
+          console.warn("[confirmAction] FitTune registrarReserva falló:", fituneResult.error, fituneResult.detail);
+        }
+      }
     }
 
     // Marcar acción como confirmada
