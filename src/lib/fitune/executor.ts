@@ -36,10 +36,11 @@ export interface CrearClientePayload {
 export async function crearCliente(
   payload: CrearClientePayload
 ): Promise<FituneResult> {
-  const { browser, context } = await getAuthenticatedContext();
-  const page = await context.newPage();
-
+  let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
   try {
+    const ctx = await getAuthenticatedContext();
+    browser = ctx.browser;
+    const page = await ctx.context.newPage();
     await ensureFituneSession(page);
 
     console.log("[fitune:crearCliente] Navegando al formulario...");
@@ -86,7 +87,7 @@ export async function crearCliente(
     }
     return { ok: false, error: "Error creando cliente en FitTune", detail: msg };
   } finally {
-    await browser.close();
+    if (browser) await browser.close();
   }
 }
 
@@ -118,10 +119,11 @@ const METODO_LABEL: Record<PaymentMethod, string> = {
 export async function asignarMembresia(
   payload: AsignarMembresiaPayload
 ): Promise<FituneResult> {
-  const { browser, context } = await getAuthenticatedContext();
-  const page = await context.newPage();
-
+  let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
   try {
+    const ctx = await getAuthenticatedContext();
+    browser = ctx.browser;
+    const page = await ctx.context.newPage();
     await ensureFituneSession(page);
 
     // Buscar al cliente en Contactos
@@ -196,7 +198,7 @@ export async function asignarMembresia(
       detail: msg,
     };
   } finally {
-    await browser.close();
+    if (browser) await browser.close();
   }
 }
 
@@ -234,10 +236,11 @@ function to12h(hora24: string): string {
 export async function registrarReserva(
   payload: RegistrarReservaPayload
 ): Promise<FituneResult> {
-  const { browser, context } = await getAuthenticatedContext();
-  const page = await context.newPage();
-
+  let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
   try {
+    const ctx = await getAuthenticatedContext();
+    browser = ctx.browser;
+    const page = await ctx.context.newPage();
     await ensureFituneSession(page);
 
     // Navegar al calendario en la fecha correcta
@@ -323,6 +326,6 @@ export async function registrarReserva(
       detail: msg,
     };
   } finally {
-    await browser.close();
+    if (browser) await browser.close();
   }
 }
