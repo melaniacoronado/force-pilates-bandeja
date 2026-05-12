@@ -15,6 +15,9 @@ export default async function BandejaPage() {
     .eq("status", "pending")
     .order("created_at", { ascending: false });
 
+  // 🔍 Diagnóstico — aparecerá en Vercel Function Logs
+  console.log("[BandejaPage SSR] pending count:", pending?.length ?? 0, "error:", error?.message ?? null);
+
   if (error) {
     return (
       <main className="container mx-auto max-w-4xl px-6 py-12">
