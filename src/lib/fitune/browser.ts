@@ -13,7 +13,11 @@
  * ya autenticado para no tocar el challenge.
  */
 
-import type { Browser, BrowserContext } from "playwright-core";
+import type {
+  Browser,
+  BrowserContext,
+  BrowserContextOptions,
+} from "playwright-core";
 import { createServiceClient } from "@/lib/supabase/server";
 
 /**
@@ -77,11 +81,7 @@ export async function getAuthenticatedContext(): Promise<{
     throw new FituneSessionExpiredError("no existe row en fitune_sessions");
   }
 
-  const state = data.state as Parameters<Browser["newContext"]>[0] extends infer T
-    ? T extends { storageState?: infer S }
-      ? S
-      : never
-    : never;
+  const state = data.state as BrowserContextOptions["storageState"];
 
   console.log(
     `[fitune:browser] storageState cargado de Supabase, capturado=${data.captured_at}`
@@ -89,9 +89,7 @@ export async function getAuthenticatedContext(): Promise<{
 
   const browser = await launchBrowser();
   const context = await browser.newContext({
-    storageState: state as unknown as Parameters<
-      Browser["newContext"]
-    >[0]["storageState"],
+    storageState: state,
     viewport: { width: 1280, height: 820 },
     // Mantener el mismo user-agent que usó el script de captura ayuda a no levantar sospechas
     userAgent:
