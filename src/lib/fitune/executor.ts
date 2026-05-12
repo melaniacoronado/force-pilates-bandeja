@@ -44,7 +44,12 @@ export async function crearCliente(
 
     console.log("[fitune:crearCliente] Navegando al formulario...");
     await page.goto(`${BASE}/app/clients/single_invite`, {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
+      timeout: 45_000,
+    });
+    // Esperar a que el form esté listo antes de fill
+    await page.waitForSelector('input[placeholder="Ingresa un nombre"]', {
+      timeout: 20_000,
     });
 
     // Campos principales
@@ -120,8 +125,11 @@ export async function asignarMembresia(
     console.log("[fitune:asignarMembresia] Buscando cliente:", payload.cliente_nombre_completo);
     await page.goto(
       `${BASE}/app/clients?contactType=all&segment=&page=1`,
-      { waitUntil: "networkidle" }
+      { waitUntil: "domcontentloaded", timeout: 45_000 }
     );
+    await page.waitForSelector('input[placeholder="Buscar un contacto"]', {
+      timeout: 20_000,
+    });
 
     const searchInput = page.locator('input[placeholder="Buscar un contacto"]');
     await searchInput.fill(payload.cliente_nombre_completo);
@@ -229,7 +237,20 @@ export async function registrarReserva(
     // Navegar al calendario en la fecha correcta
     const calendarUrl = `${BASE}/app/calendar?date=${payload.fecha}&tab=1`;
     console.log("[fitune:registrarReserva] Navegando al calendario:", calendarUrl);
-    await page.goto(calendarUrl, { waitUntil: "networkidle" });
+    await page.goto(calendarUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: 45_000,
+    });
+    // Esperar a que el calendario esté renderizado
+    await page
+      .waitForSelector(".fc-event, [class*='event'], [class*='class']", {
+        timeout: 20_000,
+      })
+      .catch(() => {
+        console.log(
+          "[fitune:registrarReserva] No se detectaron eventos en el calendario para esa fecha"
+        );
+      });
 
     // Buscar la clase por nombre + hora
     const labelClase = CLASE_LABEL[payload.clase];
