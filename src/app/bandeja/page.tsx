@@ -1,3 +1,4 @@
+import { unstable_noStore as noStore } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
 import { BandejaClient } from "./bandeja-client";
 import type { PendingActionRow } from "@/lib/types";
@@ -5,8 +6,13 @@ import type { PendingActionRow } from "@/lib/types";
 // SSR siempre — datos frescos en cada visita.
 // Realtime se encarga del resto en el cliente.
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
 export default async function BandejaPage() {
+  // Belt-and-suspenders contra cualquier capa de cache (RSC, Vercel CDN).
+  noStore();
+
   const supabase = createServiceClient();
 
   const { data: pending, error } = await supabase
@@ -16,7 +22,14 @@ export default async function BandejaPage() {
     .order("created_at", { ascending: false });
 
   // 🔍 Diagnóstico — aparecerá en Vercel Function Logs
-  console.log("[BandejaPage SSR] pending count:", pending?.length ?? 0, "error:", error?.message ?? null);
+  console.log(
+    "[BandejaPage SSR] pending count:",
+    pending?.length ?? 0,
+    "error:",
+    error?.message ?? null,
+    "ids:",
+    (pending ?? []).map((p) => p.id).join(",")
+  );
 
   if (error) {
     return (
