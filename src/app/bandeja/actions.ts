@@ -4,11 +4,9 @@ import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
 import { sesionesFromPaquete } from "@/lib/sesiones";
 import type { Package, PaymentMethod, ClassType } from "@/lib/catalog";
-import {
-  crearCliente,
-  asignarMembresia,
-  registrarReserva,
-} from "@/lib/fitune/executor";
+// El ejecutor de FitTune se importa dinámicamente para evitar que webpack
+// analice playwright-core en build time (es un binario nativo, no bundleable).
+// Los imports se resuelven en runtime, solo cuando confirmAction los necesita.
 
 /**
  * Resultado del resolver — viene de la vista clients_with_active_package
@@ -127,7 +125,8 @@ export async function confirmAction(
       });
       if (error) throw error;
 
-      // Ejecutar en FitTune
+      // Ejecutar en FitTune (import dinámico para no bundlear playwright)
+      const { crearCliente } = await import("@/lib/fitune/executor");
       const fituneResult = await crearCliente({
         nombre: payload.nombre,
         apellido: payload.apellido,
@@ -157,8 +156,9 @@ export async function confirmAction(
       });
       if (error) throw error;
 
-      // Ejecutar en FitTune
+      // Ejecutar en FitTune (import dinámico para no bundlear playwright)
       if (clientData) {
+        const { asignarMembresia } = await import("@/lib/fitune/executor");
         const fituneResult = await asignarMembresia({
           cliente_nombre_completo: `${clientData.nombre} ${clientData.apellido}`,
           paquete: payload.paquete,
@@ -220,8 +220,9 @@ export async function confirmAction(
         .eq("id", payload.cliente_id)
         .single();
 
-      // Ejecutar reserva en FitTune
+      // Ejecutar reserva en FitTune (import dinámico para no bundlear playwright)
       if (clientData) {
+        const { registrarReserva } = await import("@/lib/fitune/executor");
         const fituneResult = await registrarReserva({
           cliente_nombre_completo: `${clientData.nombre} ${clientData.apellido}`,
           clase: payload.clase,
