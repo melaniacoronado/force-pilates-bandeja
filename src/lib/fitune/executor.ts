@@ -47,13 +47,28 @@ export async function crearCliente(
     const page = await ctx.context.newPage();
     await ensureFituneSession(page);
 
-    console.log("[fitune:crearCliente] Navegando al formulario...");
-    await page.goto(`${BASE}/app/clients/single_invite`, {
+    // FitTune NO tiene una URL directa al form de un solo contacto.
+    // `/clients/single_invite` redirige a `/clients/invite` que es un CHOOSER
+    // con dos cards: "Añadir un nuevo contacto" vs "Añade varios contactos
+    // a la vez". Hay que clickear el primero para llegar al form real.
+    // Descubrimiento: 2026-05-13 vía session viewer de Browserbase.
+    console.log("[fitune:crearCliente] Navegando al chooser de contactos...");
+    await page.goto(`${BASE}/app/clients/invite`, {
       waitUntil: "domcontentloaded",
       timeout: 45_000,
     });
     console.log("[fitune:crearCliente] URL post-goto:", page.url());
     console.log("[fitune:crearCliente] title:", await page.title());
+
+    // Click en la card "Añadir un nuevo contacto" para abrir el form de single.
+    // Esperamos primero que el heading esté visible (la página puede tardar en hidratarse).
+    console.log("[fitune:crearCliente] Esperando card 'Añadir un nuevo contacto'...");
+    const singleContactCard = page
+      .getByText("Añadir un nuevo contacto", { exact: false })
+      .first();
+    await singleContactCard.waitFor({ state: "visible", timeout: 30_000 });
+    await singleContactCard.click({ timeout: 10_000 });
+    console.log("[fitune:crearCliente] Click en card hecho. URL:", page.url());
 
     // Esperar a que Vue/React hidrate y monte el form. En Browserbase puede
     // ser lento, por eso 60s. Usamos el id real `#inputName` que Mel confirmó
