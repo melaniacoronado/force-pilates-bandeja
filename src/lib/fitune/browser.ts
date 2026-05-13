@@ -193,6 +193,11 @@ export async function getAuthenticatedContext(): Promise<{
     // Browserbase pre-crea un default context — usar ese en vez de newContext()
     const context = browser.contexts()[0] ?? (await browser.newContext());
     await injectStorageState(context, state);
+    // Útil para debugging visual: abrir esta URL en una pestaña para ver lo
+    // que Browserbase está renderizando en tiempo real.
+    console.log(
+      `[fitune:browser] Session viewer: https://www.browserbase.com/sessions/${session.id}`
+    );
     return { browser, context };
   }
 

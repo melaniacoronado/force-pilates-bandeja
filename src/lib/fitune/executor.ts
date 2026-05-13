@@ -55,13 +55,24 @@ export async function crearCliente(
     console.log("[fitune:crearCliente] URL post-goto:", page.url());
     console.log("[fitune:crearCliente] title:", await page.title());
 
-    // Dejar que React/Vue hidrate
-    await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
-    await page.waitForTimeout(800);
+    // Esperar a que Vue/React hidrate y monte el form. En Browserbase puede
+    // ser lento, por eso 60s. Usamos el id real `#inputName` que Mel confirmó
+    // inspeccionando en su Chrome el 2026-05-13.
+    let formAppeared = false;
+    try {
+      await page.waitForSelector('input#inputName', {
+        state: "visible",
+        timeout: 60_000,
+      });
+      formAppeared = true;
+      console.log("[fitune:crearCliente] Form montado (#inputName visible)");
+    } catch {
+      console.warn("[fitune:crearCliente] #inputName NUNCA apareció en 60s. Corriendo diag exhaustivo...");
+    }
 
-    // DIAGNÓSTICO: dump de inputs y botones visibles antes de tocar nada.
-    // Cuando el selector falle, esto nos dice qué hay en pantalla realmente.
-    const diag = await page.evaluate(() => {
+    if (!formAppeared) {
+      // DIAGNÓSTICO EXHAUSTIVO solo si la espera del input falló.
+      const diag = await page.evaluate(() => {
       const inputs = Array.from(document.querySelectorAll("input, textarea, select")).map(
         (el) => ({
           tag: el.tagName.toLowerCase(),
@@ -70,7 +81,6 @@ export async function crearCliente(
           name: (el as HTMLInputElement).name || null,
           placeholder: (el as HTMLInputElement).placeholder || null,
           ariaLabel: el.getAttribute("aria-label"),
-          visible: (el as HTMLElement).offsetParent !== null,
         })
       );
       const buttons = Array.from(document.querySelectorAll("button, [role=button]"))
@@ -79,48 +89,76 @@ export async function crearCliente(
       const headings = Array.from(document.querySelectorAll("h1, h2, h3"))
         .map((el) => (el as HTMLElement).innerText?.trim().slice(0, 100))
         .filter(Boolean);
-      return { inputs, buttons, headings };
+      const links = Array.from(document.querySelectorAll("a"))
+        .map((a) => ({
+          text: (a as HTMLAnchorElement).innerText?.trim().slice(0, 80),
+          href: (a as HTMLAnchorElement).getAttribute("href"),
+        }))
+        .filter((l) => l.text);
+      const forms = Array.from(document.querySelectorAll("form")).map((f) => ({
+        action: f.getAttribute("action"),
+        id: f.id || null,
+        childInputs: f.querySelectorAll("input, textarea, select").length,
+      }));
+      const iframes = Array.from(document.querySelectorAll("iframe")).map((f, i) => {
+        let inputsInside = -1;
+        try {
+          const doc = (f as HTMLIFrameElement).contentDocument;
+          if (doc) inputsInside = doc.querySelectorAll("input, textarea, select").length;
+        } catch {
+          // cross-origin → no podemos leer
+        }
+        return {
+          index: i,
+          src: (f as HTMLIFrameElement).getAttribute("src"),
+          name: (f as HTMLIFrameElement).name || null,
+          id: f.id || null,
+          inputsInside,
+        };
+      });
+      return {
+        inputs,
+        buttons,
+        headings,
+        links: links.slice(0, 20),
+        forms,
+        iframes,
+        bodyLen: document.body?.innerHTML.length ?? 0,
+      };
     });
-    console.log("[fitune:crearCliente:diag] headings:", JSON.stringify(diag.headings));
-    console.log("[fitune:crearCliente:diag] inputs:", JSON.stringify(diag.inputs, null, 2));
-    console.log("[fitune:crearCliente:diag] buttons:", JSON.stringify(diag.buttons));
+      console.log("[fitune:crearCliente:diag] headings:", JSON.stringify(diag.headings));
+      console.log("[fitune:crearCliente:diag] inputs:", JSON.stringify(diag.inputs));
+      console.log("[fitune:crearCliente:diag] buttons:", JSON.stringify(diag.buttons));
+      console.log("[fitune:crearCliente:diag] forms:", JSON.stringify(diag.forms));
+      console.log("[fitune:crearCliente:diag] iframes:", JSON.stringify(diag.iframes));
+      console.log("[fitune:crearCliente:diag] links:", JSON.stringify(diag.links));
+      console.log("[fitune:crearCliente:diag] bodyLen:", diag.bodyLen);
+      console.log("[fitune:crearCliente:diag] page.frames count:", page.frames().length);
+      for (const frame of page.frames()) {
+        console.log(
+          `[fitune:crearCliente:diag] frame name=${frame.name() || "<none>"} url=${frame.url()}`
+        );
+      }
+      throw new Error(
+        "El form de FitTune no se renderizó dentro de Browserbase (#inputName no apareció en 60s). Revisar diag arriba."
+      );
+    }
 
-    // Esperar a que el form esté listo antes de fill — intentamos varias estrategias
-    // por si placeholders/ids cambiaron desde el mapeo original.
-    const nombreLocator = page
-      .locator(
-        [
-          'input[placeholder="Ingresa un nombre"]',
-          'input[placeholder*="nombre" i]',
-          'input[name*="name" i][type="text"]',
-          'input[id*="name" i][type="text"]',
-        ].join(", ")
-      )
-      .first();
-    await nombreLocator.waitFor({ state: "visible", timeout: 20_000 });
-
-    await nombreLocator.fill(payload.nombre);
+    // Llenar campos por id (confirmados con Mel inspeccionando en su Chrome).
+    // Caemos a placeholder como fallback por si algún id cambia.
+    await page
+      .locator('input#inputName, input[placeholder="Ingresa un nombre"]')
+      .first()
+      .fill(payload.nombre);
     await page
       .locator(
-        [
-          'input[placeholder="Ingresa un apellido"]',
-          'input[placeholder*="apellido" i]',
-          'input[name*="surname" i]',
-          'input[name*="lastname" i]',
-          'input[name*="last_name" i]',
-        ].join(", ")
+        'input#inputLastName, input#inputSurname, input[placeholder="Ingresa un apellido"]'
       )
       .first()
       .fill(payload.apellido);
     await page
       .locator(
-        [
-          'input[placeholder="Ingresa una dirección de correo"]',
-          'input[placeholder*="correo" i]',
-          'input[type="email"]',
-          'input[name*="email" i]',
-          'input[id*="email" i]',
-        ].join(", ")
+        'input#inputEmail, input[type="email"], input[placeholder="Ingresa una dirección de correo"]'
       )
       .first()
       .fill(payload.email);
