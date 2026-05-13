@@ -30,9 +30,20 @@
  *   - Idealmente cada 1-2 semanas como preventivo
  */
 
-import "dotenv/config";
+import dotenv from "dotenv";
+import path from "path";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
+
+// Cargar .env.local (convención Next.js) primero; fallback a .env.
+// `dotenv/config` por defecto solo lee .env, así que cargamos explícito.
+const envLocalPath = path.resolve(process.cwd(), ".env.local");
+const envPath = path.resolve(process.cwd(), ".env");
+const localRes = dotenv.config({ path: envLocalPath });
+const envRes = dotenv.config({ path: envPath });
+console.log(
+  `[env] cwd=${process.cwd()} | .env.local=${localRes.error ? "no encontrado" : "OK"} | .env=${envRes.error ? "no encontrado" : "OK"}`
+);
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SERVICE_ROLE = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -46,20 +57,51 @@ if (!SUPABASE_URL || !SERVICE_ROLE) {
 }
 
 async function main() {
-  console.log("→ Lanzando Chromium VISIBLE (puede tardar un par de segundos)...");
-  const browser = await chromium.launch({ headless: false });
+  console.log("→ Lanzando Chrome REAL (no el Chromium de Playwright)...");
+  console.log("  (Cloudflare Turnstile detecta a Chromium con Playwright. Usamos");
+  console.log("   tu Chrome instalado + flags anti-detección para pasar el challenge.)");
+
+  // channel: "chrome" → usa /Applications/Google Chrome.app/...
+  // ignoreDefaultArgs: ["--enable-automation"] → quita la banner "Chrome is being controlled..."
+  //   y la flag que Cloudflare usa para detectar automation
+  // --disable-blink-features=AutomationControlled → quita navigator.webdriver = true
+  const browser = await chromium.launch({
+    headless: false,
+    channel: "chrome",
+    args: ["--disable-blink-features=AutomationControlled"],
+    ignoreDefaultArgs: ["--enable-automation"],
+  });
   const context = await browser.newContext({
     viewport: { width: 1280, height: 820 },
     // user-agent estándar de macOS Chrome — más probable de pasar Turnstile que el default de Playwright
     userAgent:
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
   });
+
+  // Limpiar navigator.webdriver antes de cargar cualquier página
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+  });
+
   const page = await context.newPage();
 
-  console.log("→ Abriendo https://admin.fitune.io/login");
-  await page.goto("https://admin.fitune.io/login", {
-    waitUntil: "domcontentloaded",
-  });
+  // Navegar a la raíz: FitTune redirige solo al form de login si no hay sesión.
+  // /login directo puede dar 404 si la ruta no existe como tal en su router.
+  console.log("→ Abriendo https://admin.fitune.io/");
+  try {
+    await page.goto("https://admin.fitune.io/", {
+      waitUntil: "domcontentloaded",
+      timeout: 60_000,
+    });
+  } catch (err) {
+    console.error(
+      "✗ No se pudo cargar admin.fitune.io. ¿Tienes internet? ¿El dominio responde?"
+    );
+    console.error("  Detalle:", err instanceof Error ? err.message : err);
+    await browser.close();
+    process.exit(5);
+  }
+  console.log("  URL actual tras el goto:", page.url());
 
   console.log("");
   console.log("─────────────────────────────────────────────────");
