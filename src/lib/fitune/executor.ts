@@ -271,15 +271,27 @@ export async function asignarMembresia(
     await page.waitForURL("**/app/clients/**/edit", { timeout: 10_000 });
     console.log("[fitune:asignarMembresia] Perfil del cliente cargado:", page.url());
 
-    // Click en tab "Membresías".
-    // FitTune NO usa role="tab" — los tabs son <a> o <div> con estilos.
-    // Por eso `getByRole("tab")` falla. Usamos getByText exacto.
+    // Click en tab "Membresías" del PERFIL del cliente (no el del sidebar).
+    // FitTune tiene "Membresías" en 2 lugares:
+    //   1. Sidebar izquierdo → catálogo global de paquetes (/admin/app/memberships)
+    //   2. Tab dentro del perfil del cliente → ciclos de membresía del cliente
+    // El primer `getByText` cae en (1). Anclamos en el contenedor que tiene
+    // los 4 tabs juntos (Reservas / Membresías / Facturas / Detalles) — ese
+    // contenedor solo existe en el perfil.
+    // FitTune NO usa role="tab", son <a>/<div> con estilos.
     // Descubrimiento: 2026-05-13 vía session viewer de Browserbase.
-    console.log("[fitune:asignarMembresia] Click en tab Membresías...");
-    const tabMembresias = page.getByText("Membresías", { exact: true }).first();
+    console.log("[fitune:asignarMembresia] Click en tab Membresías (del perfil)...");
+    const tabsContainer = page
+      .locator("div, nav, ul")
+      .filter({ has: page.getByText("Reservas", { exact: true }) })
+      .filter({ has: page.getByText("Facturas", { exact: true }) })
+      .filter({ has: page.getByText("Detalles", { exact: true }) })
+      .last();
+    const tabMembresias = tabsContainer.getByText("Membresías", { exact: true });
     await tabMembresias.waitFor({ state: "visible", timeout: 20_000 });
     await tabMembresias.click({ timeout: 10_000 });
     await page.waitForTimeout(800);
+    console.log("[fitune:asignarMembresia] URL post-click tab:", page.url());
 
     // Confirmar que estamos en la sección Membresías esperando algo que
     // SOLO sale ahí (botón "+ Nuevo" o el header "Ciclos de membresías").
