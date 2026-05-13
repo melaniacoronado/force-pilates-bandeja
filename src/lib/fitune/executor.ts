@@ -311,25 +311,55 @@ export async function asignarMembresia(
     await btnNuevo.click({ timeout: 10_000 });
     await page.waitForTimeout(1_200); // animación del panel/modal
 
-    // Seleccionar la membresía correcta
+    // Seleccionar la membresía correcta.
+    // Estructura: cada paquete tiene un HEADING ("4 SESIONES") y debajo un CARD
+    // clickeable con texto tipo "Una-vez • $1000 • 4 créditos". El click debe
+    // ser en el card, NO en el heading.
+    // Descubrimiento: 2026-05-13 vía session viewer de Browserbase.
     const labelPaquete = PAQUETE_LABEL[payload.paquete];
-    console.log("[fitune:asignarMembresia] Seleccionando paquete:", labelPaquete);
-    const opcionPaquete = page.getByText(labelPaquete, { exact: false }).first();
-    await opcionPaquete.waitFor({ state: "visible", timeout: 15_000 });
-    await opcionPaquete.click({ timeout: 10_000 });
-    await page.waitForTimeout(800);
+    console.log("[fitune:asignarMembresia] Buscando card del paquete:", labelPaquete);
 
-    // Continuar con el pago
-    console.log("[fitune:asignarMembresia] Click en Continuar con el pago...");
-    const btnContinuar = page
-      .locator('button, a, [role="button"]')
-      .filter({ hasText: /Continuar con el pago/i })
-      .first();
-    await btnContinuar.waitFor({ state: "visible", timeout: 15_000 });
-    await btnContinuar.click({ timeout: 10_000 });
+    const heading = page.getByText(labelPaquete, { exact: true }).first();
+    await heading.waitFor({ state: "visible", timeout: 15_000 });
+
+    // El card está justo después del heading en el DOM. Buscamos el siguiente
+    // elemento que contenga "créditos" o "crédito" (info del paquete).
+    const cardPaquete = heading.locator(
+      'xpath=ancestor::*[1]/following::*[contains(., "crédito") or contains(., "Una-vez")][1]'
+    );
+    await cardPaquete.waitFor({ state: "visible", timeout: 15_000 });
+    await cardPaquete.click({ timeout: 10_000 });
     await page.waitForTimeout(1_200);
+    console.log("[fitune:asignarMembresia] Card del paquete clickeado. Diag panel derecho:");
 
-    // Seleccionar método de pago — mismo problema que tabs (no es role="tab").
+    // Diag rápido: qué textos hay ahora en el panel "Nueva venta" / carrito.
+    // Esto nos dice cómo se llaman los botones siguientes (cobrar, confirmar, etc.)
+    const diagBotones = await page.evaluate(() => {
+      return Array.from(document.querySelectorAll("button, a, [role='button']"))
+        .map((el) => (el as HTMLElement).innerText?.trim().slice(0, 60))
+        .filter(Boolean);
+    });
+    console.log(
+      "[fitune:asignarMembresia:diag] botones visibles:",
+      JSON.stringify(diagBotones)
+    );
+
+    // Intentar avanzar: probamos los nombres más probables del botón siguiente.
+    // Si ninguno aparece, el diag de arriba nos dirá cuál es el real.
+    const btnSiguiente = page
+      .locator('button, a, [role="button"]')
+      .filter({
+        hasText:
+          /Continuar con el pago|Continuar|Cobrar|Confirmar venta|Confirmar|Pagar/i,
+      })
+      .first();
+    await btnSiguiente.waitFor({ state: "visible", timeout: 15_000 });
+    const btnText = await btnSiguiente.innerText();
+    console.log("[fitune:asignarMembresia] Click en botón siguiente:", btnText);
+    await btnSiguiente.click({ timeout: 10_000 });
+    await page.waitForTimeout(1_500);
+
+    // Método de pago — selector permisivo (puede ser tab, radio, card, etc.)
     const labelMetodo = METODO_LABEL[payload.metodo_pago];
     console.log("[fitune:asignarMembresia] Método de pago:", labelMetodo);
     const metodoEl = page.getByText(labelMetodo, { exact: true }).first();
@@ -337,13 +367,17 @@ export async function asignarMembresia(
     await metodoEl.click({ timeout: 10_000 });
     await page.waitForTimeout(500);
 
-    // Pagar ahora (1 click confirma)
-    console.log("[fitune:asignarMembresia] Click en Pagar ahora...");
+    // Confirmar pago — probamos varios nombres.
+    console.log("[fitune:asignarMembresia] Click en botón de confirmar pago...");
     const btnPagar = page
       .locator('button, a, [role="button"]')
-      .filter({ hasText: /Pagar ahora/i })
+      .filter({
+        hasText: /Pagar ahora|Confirmar pago|Confirmar venta|Cobrar|Finalizar/i,
+      })
       .first();
     await btnPagar.waitFor({ state: "visible", timeout: 15_000 });
+    const btnPagarText = await btnPagar.innerText();
+    console.log("[fitune:asignarMembresia] Botón de pago:", btnPagarText);
     await btnPagar.click({ timeout: 10_000 });
 
     // Esperar a que el panel se cierre o aparezca confirmación
