@@ -57,11 +57,29 @@ interface BrowserbaseSession {
 
 /**
  * Crea una sesión en Browserbase y devuelve la URL CDP para conectarnos.
- * Activa proxies residenciales (sin ellos Cloudflare nos detecta igual).
+ *
+ * `BROWSERBASE_USE_PROXIES=true` activa proxies residenciales (requiere plan
+ * pagado). Sin proxies igual hay stealth integrado, así que primero probamos
+ * sin pagar.
  */
 async function createBrowserbaseSession(): Promise<BrowserbaseSession> {
   const apiKey = process.env.BROWSERBASE_API_KEY!;
   const projectId = process.env.BROWSERBASE_PROJECT_ID!;
+  const useProxies = process.env.BROWSERBASE_USE_PROXIES === "true";
+
+  const body: Record<string, unknown> = {
+    projectId,
+    browserSettings: {
+      blockAds: true,
+      viewport: { width: 1280, height: 820 },
+    },
+    keepAlive: false,
+  };
+  if (useProxies) body.proxies = true;
+
+  console.log(
+    `[fitune:browser] Browserbase request proxies=${useProxies ? "ON" : "OFF"}`
+  );
 
   const res = await fetch("https://api.browserbase.com/v1/sessions", {
     method: "POST",
@@ -69,17 +87,7 @@ async function createBrowserbaseSession(): Promise<BrowserbaseSession> {
       "x-bb-api-key": apiKey,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      projectId,
-      // Proxy residencial — sin esto Cloudflare nos detecta igual que en Vercel.
-      proxies: true,
-      browserSettings: {
-        // Bloquear ads/trackers acelera carga y reduce ruido.
-        blockAds: true,
-        viewport: { width: 1280, height: 820 },
-      },
-      keepAlive: false,
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!res.ok) {
