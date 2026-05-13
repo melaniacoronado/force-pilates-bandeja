@@ -14,7 +14,11 @@ import type { Package, PaymentMethod, ClassType } from "@/lib/catalog";
 import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
 import { ensureFituneSession } from "./auth";
 
-const BASE = "https://admin.fitune.io";
+// El admin de FitTune vive bajo /admin/app/... (no solo /app/...). Las URLs
+// reales son: /admin/app/clients, /admin/app/calendar, etc. El mapeo original
+// que armamos con Fátima estaba sin el prefijo /admin — confirmado el
+// 2026-05-13 por la URL post-login: https://admin.fitune.io/admin/app/home
+const BASE = "https://admin.fitune.io/admin";
 
 // ─── Resultado estándar ────────────────────────────────────────────────────
 
