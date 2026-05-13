@@ -271,32 +271,68 @@ export async function asignarMembresia(
     await page.waitForURL("**/app/clients/**/edit", { timeout: 10_000 });
     console.log("[fitune:asignarMembresia] Perfil del cliente cargado:", page.url());
 
-    // Click en tab "Membresías"
-    await page.getByRole("tab", { name: "Membresías" }).click();
-    await page.waitForTimeout(500);
+    // Click en tab "Membresías".
+    // FitTune NO usa role="tab" — los tabs son <a> o <div> con estilos.
+    // Por eso `getByRole("tab")` falla. Usamos getByText exacto.
+    // Descubrimiento: 2026-05-13 vía session viewer de Browserbase.
+    console.log("[fitune:asignarMembresia] Click en tab Membresías...");
+    const tabMembresias = page.getByText("Membresías", { exact: true }).first();
+    await tabMembresias.waitFor({ state: "visible", timeout: 20_000 });
+    await tabMembresias.click({ timeout: 10_000 });
+    await page.waitForTimeout(800);
 
-    // Click en "+ Nuevo"
-    await page.getByRole("button", { name: "+ Nuevo" }).click();
-    await page.waitForTimeout(800); // animación del panel
+    // Confirmar que estamos en la sección Membresías esperando algo que
+    // SOLO sale ahí (botón "+ Nuevo" o el header "Ciclos de membresías").
+    console.log("[fitune:asignarMembresia] Esperando sección Membresías cargada...");
+    await page
+      .getByText("Ciclos de membresías", { exact: false })
+      .first()
+      .waitFor({ state: "visible", timeout: 15_000 });
+
+    // Click en "+ Nuevo" — selector permisivo por si el role no es button.
+    console.log("[fitune:asignarMembresia] Click en + Nuevo...");
+    const btnNuevo = page
+      .locator('button, a, [role="button"]')
+      .filter({ hasText: /\+\s*Nuevo/ })
+      .first();
+    await btnNuevo.waitFor({ state: "visible", timeout: 15_000 });
+    await btnNuevo.click({ timeout: 10_000 });
+    await page.waitForTimeout(1_200); // animación del panel/modal
 
     // Seleccionar la membresía correcta
     const labelPaquete = PAQUETE_LABEL[payload.paquete];
     console.log("[fitune:asignarMembresia] Seleccionando paquete:", labelPaquete);
-    await page.getByText(labelPaquete, { exact: false }).first().click();
-    await page.waitForTimeout(500);
-
-    // Continuar con el pago
-    await page.getByRole("button", { name: "Continuar con el pago" }).click();
+    const opcionPaquete = page.getByText(labelPaquete, { exact: false }).first();
+    await opcionPaquete.waitFor({ state: "visible", timeout: 15_000 });
+    await opcionPaquete.click({ timeout: 10_000 });
     await page.waitForTimeout(800);
 
-    // Seleccionar método de pago (click en el tab correspondiente)
+    // Continuar con el pago
+    console.log("[fitune:asignarMembresia] Click en Continuar con el pago...");
+    const btnContinuar = page
+      .locator('button, a, [role="button"]')
+      .filter({ hasText: /Continuar con el pago/i })
+      .first();
+    await btnContinuar.waitFor({ state: "visible", timeout: 15_000 });
+    await btnContinuar.click({ timeout: 10_000 });
+    await page.waitForTimeout(1_200);
+
+    // Seleccionar método de pago — mismo problema que tabs (no es role="tab").
     const labelMetodo = METODO_LABEL[payload.metodo_pago];
     console.log("[fitune:asignarMembresia] Método de pago:", labelMetodo);
-    await page.getByRole("tab", { name: labelMetodo }).click();
-    await page.waitForTimeout(300);
+    const metodoEl = page.getByText(labelMetodo, { exact: true }).first();
+    await metodoEl.waitFor({ state: "visible", timeout: 15_000 });
+    await metodoEl.click({ timeout: 10_000 });
+    await page.waitForTimeout(500);
 
     // Pagar ahora (1 click confirma)
-    await page.getByRole("button", { name: "Pagar ahora" }).click();
+    console.log("[fitune:asignarMembresia] Click en Pagar ahora...");
+    const btnPagar = page
+      .locator('button, a, [role="button"]')
+      .filter({ hasText: /Pagar ahora/i })
+      .first();
+    await btnPagar.waitFor({ state: "visible", timeout: 15_000 });
+    await btnPagar.click({ timeout: 10_000 });
 
     // Esperar a que el panel se cierre o aparezca confirmación
     await page.waitForTimeout(2_000);
