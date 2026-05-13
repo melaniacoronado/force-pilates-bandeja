@@ -52,18 +52,78 @@ export async function crearCliente(
       waitUntil: "domcontentloaded",
       timeout: 45_000,
     });
-    // Esperar a que el form esté listo antes de fill
-    await page.waitForSelector('input[placeholder="Ingresa un nombre"]', {
-      timeout: 20_000,
-    });
+    console.log("[fitune:crearCliente] URL post-goto:", page.url());
+    console.log("[fitune:crearCliente] title:", await page.title());
 
-    // Campos principales
-    await page.fill('input[placeholder="Ingresa un nombre"]', payload.nombre);
-    await page.fill('input[placeholder="Ingresa un apellido"]', payload.apellido);
-    await page.fill(
-      'input[placeholder="Ingresa una dirección de correo"]',
-      payload.email
-    );
+    // Dejar que React/Vue hidrate
+    await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
+    await page.waitForTimeout(800);
+
+    // DIAGNÓSTICO: dump de inputs y botones visibles antes de tocar nada.
+    // Cuando el selector falle, esto nos dice qué hay en pantalla realmente.
+    const diag = await page.evaluate(() => {
+      const inputs = Array.from(document.querySelectorAll("input, textarea, select")).map(
+        (el) => ({
+          tag: el.tagName.toLowerCase(),
+          type: (el as HTMLInputElement).type ?? null,
+          id: el.id || null,
+          name: (el as HTMLInputElement).name || null,
+          placeholder: (el as HTMLInputElement).placeholder || null,
+          ariaLabel: el.getAttribute("aria-label"),
+          visible: (el as HTMLElement).offsetParent !== null,
+        })
+      );
+      const buttons = Array.from(document.querySelectorAll("button, [role=button]"))
+        .map((el) => (el as HTMLElement).innerText?.trim().slice(0, 60))
+        .filter(Boolean);
+      const headings = Array.from(document.querySelectorAll("h1, h2, h3"))
+        .map((el) => (el as HTMLElement).innerText?.trim().slice(0, 100))
+        .filter(Boolean);
+      return { inputs, buttons, headings };
+    });
+    console.log("[fitune:crearCliente:diag] headings:", JSON.stringify(diag.headings));
+    console.log("[fitune:crearCliente:diag] inputs:", JSON.stringify(diag.inputs, null, 2));
+    console.log("[fitune:crearCliente:diag] buttons:", JSON.stringify(diag.buttons));
+
+    // Esperar a que el form esté listo antes de fill — intentamos varias estrategias
+    // por si placeholders/ids cambiaron desde el mapeo original.
+    const nombreLocator = page
+      .locator(
+        [
+          'input[placeholder="Ingresa un nombre"]',
+          'input[placeholder*="nombre" i]',
+          'input[name*="name" i][type="text"]',
+          'input[id*="name" i][type="text"]',
+        ].join(", ")
+      )
+      .first();
+    await nombreLocator.waitFor({ state: "visible", timeout: 20_000 });
+
+    await nombreLocator.fill(payload.nombre);
+    await page
+      .locator(
+        [
+          'input[placeholder="Ingresa un apellido"]',
+          'input[placeholder*="apellido" i]',
+          'input[name*="surname" i]',
+          'input[name*="lastname" i]',
+          'input[name*="last_name" i]',
+        ].join(", ")
+      )
+      .first()
+      .fill(payload.apellido);
+    await page
+      .locator(
+        [
+          'input[placeholder="Ingresa una dirección de correo"]',
+          'input[placeholder*="correo" i]',
+          'input[type="email"]',
+          'input[name*="email" i]',
+          'input[id*="email" i]',
+        ].join(", ")
+      )
+      .first()
+      .fill(payload.email);
 
     // Teléfono (opcional — expande sección "Información adicional")
     if (payload.telefono) {
