@@ -2,15 +2,25 @@
  * browser.ts
  * Setup del browser para el ejecutor de FitTune.
  *
- * - En desarrollo (NODE_ENV=development): usa playwright instalado localmente
- *   → requiere: npx playwright install chromium
- * - En producción (Vercel): usa playwright-core + @sparticuz/chromium
+ * Arquitectura (post 2026-05-13):
+ *  - En DEV (NODE_ENV=development): Playwright local headless.
+ *  - En PROD (Vercel): Browserbase via CDP — browser headed en proxy residencial
+ *    con stealth para pasar Cloudflare Turnstile.
  *
- * IMPORTANTE: admin.fitune.io está protegido por Cloudflare Turnstile. Playwright
- * headless desde IPs de Vercel es bloqueado siempre. La solución es persistir
- * un storageState capturado manualmente desde la laptop de Mel
- * (ver `scripts/fitune-capture-session.ts`) y arrancar el contexto del browser
- * ya autenticado para no tocar el challenge.
+ * Por qué Browserbase:
+ *  - admin.fitune.io está detrás de Cloudflare Turnstile.
+ *  - El cookie `cf_clearance` está bindeado a la IP que lo generó. Aunque
+ *    capturemos el storageState desde la Mac de Mel (IP residencial), Cloudflare
+ *    lo rechaza cuando Vercel intenta usarlo desde IPs de datacenter.
+ *  - Browserbase corre browsers headed en IPs residenciales con stealth headers,
+ *    así que Cloudflare lo trata como humano y nos deja pasar.
+ *  - El storageState sigue siendo útil porque trae las cookies de SESIÓN de
+ *    FitTune (las que dicen "esta persona ya está logueada"). Browserbase
+ *    resuelve el Cloudflare; el storageState resuelve el login.
+ *
+ * Env vars requeridas en Vercel:
+ *  - BROWSERBASE_API_KEY
+ *  - BROWSERBASE_PROJECT_ID
  */
 
 import type {
@@ -33,30 +43,102 @@ export class FituneSessionExpiredError extends Error {
   }
 }
 
-async function launchBrowser(): Promise<Browser> {
-  if (process.env.NODE_ENV === "development") {
-    const { chromium } = await import("playwright-core");
-    return chromium.launch({ headless: true });
-  }
+const IS_DEV = process.env.NODE_ENV === "development";
+const USE_BROWSERBASE =
+  !IS_DEV &&
+  !!process.env.BROWSERBASE_API_KEY &&
+  !!process.env.BROWSERBASE_PROJECT_ID;
 
-  const chromium = (await import("@sparticuz/chromium")).default;
-  const { chromium: playwrightChromium } = await import("playwright-core");
-
-  return playwrightChromium.launch({
-    args: chromium.args,
-    executablePath: await chromium.executablePath(),
-    headless: true,
-  });
-}
-
-/** Mantiene compatibilidad con código viejo si lo hubiera. */
-export async function getBrowser(): Promise<Browser> {
-  return launchBrowser();
+/** Respuesta del endpoint REST de Browserbase para crear sesión. */
+interface BrowserbaseSession {
+  id: string;
+  connectUrl: string;
 }
 
 /**
- * Lanza el browser, descarga el storageState de Supabase y crea un context
- * autenticado en admin.fitune.io.
+ * Crea una sesión en Browserbase y devuelve la URL CDP para conectarnos.
+ * Activa proxies residenciales (sin ellos Cloudflare nos detecta igual).
+ */
+async function createBrowserbaseSession(): Promise<BrowserbaseSession> {
+  const apiKey = process.env.BROWSERBASE_API_KEY!;
+  const projectId = process.env.BROWSERBASE_PROJECT_ID!;
+
+  const res = await fetch("https://api.browserbase.com/v1/sessions", {
+    method: "POST",
+    headers: {
+      "x-bb-api-key": apiKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      projectId,
+      // Proxy residencial — sin esto Cloudflare nos detecta igual que en Vercel.
+      proxies: true,
+      browserSettings: {
+        // Bloquear ads/trackers acelera carga y reduce ruido.
+        blockAds: true,
+        viewport: { width: 1280, height: 820 },
+      },
+      keepAlive: false,
+    }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "<no body>");
+    throw new Error(
+      `Browserbase /v1/sessions falló: HTTP ${res.status} — ${text}`
+    );
+  }
+
+  const data = (await res.json()) as { id: string; connectUrl: string };
+  if (!data.connectUrl) {
+    throw new Error(
+      `Browserbase no devolvió connectUrl. Respuesta: ${JSON.stringify(data)}`
+    );
+  }
+  return data;
+}
+
+/**
+ * Inyecta cookies + localStorage del storageState en un context pre-existente.
+ * Necesario porque Browserbase nos da un context ya creado vía CDP — no podemos
+ * pasarle `storageState` en el constructor como sí podemos con Playwright local.
+ */
+async function injectStorageState(
+  context: BrowserContext,
+  state: Exclude<BrowserContextOptions["storageState"], string | undefined>
+): Promise<void> {
+  if (state?.cookies?.length) {
+    await context.addCookies(state.cookies);
+    console.log(
+      `[fitune:browser] ${state.cookies.length} cookies inyectadas en context`
+    );
+  }
+  if (state?.origins?.length) {
+    for (const origin of state.origins) {
+      const items = origin.localStorage ?? [];
+      if (!items.length) continue;
+      await context.addInitScript(
+        (entries: Array<{ name: string; value: string }>) => {
+          for (const e of entries) {
+            try {
+              localStorage.setItem(e.name, e.value);
+            } catch {
+              // ignore — algunos navegadores pueden bloquear ciertos keys
+            }
+          }
+        },
+        items
+      );
+    }
+    console.log(
+      `[fitune:browser] localStorage init-scripts agregados para ${state.origins.length} origins`
+    );
+  }
+}
+
+/**
+ * Lanza un browser local (dev) o se conecta a Browserbase (prod) y devuelve
+ * un context ya con el storageState de Supabase inyectado.
  *
  * Cleanup: el caller debe llamar `browser.close()` en `finally`.
  */
@@ -81,20 +163,45 @@ export async function getAuthenticatedContext(): Promise<{
     throw new FituneSessionExpiredError("no existe row en fitune_sessions");
   }
 
-  const state = data.state as BrowserContextOptions["storageState"];
+  const state = data.state as Exclude<
+    BrowserContextOptions["storageState"],
+    string | undefined
+  >;
 
   console.log(
     `[fitune:browser] storageState cargado de Supabase, capturado=${data.captured_at}`
   );
 
-  const browser = await launchBrowser();
+  const { chromium } = await import("playwright-core");
+
+  if (USE_BROWSERBASE) {
+    console.log(
+      "[fitune:browser] PROD: conectando a Browserbase (proxy residencial + stealth)..."
+    );
+    const session = await createBrowserbaseSession();
+    console.log(`[fitune:browser] Browserbase session id=${session.id}`);
+
+    const browser = await chromium.connectOverCDP(session.connectUrl);
+    // Browserbase pre-crea un default context — usar ese en vez de newContext()
+    const context = browser.contexts()[0] ?? (await browser.newContext());
+    await injectStorageState(context, state);
+    return { browser, context };
+  }
+
+  // DEV: Playwright local
+  console.log("[fitune:browser] DEV: lanzando Chromium local headless...");
+  const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
     storageState: state,
     viewport: { width: 1280, height: 820 },
-    // Mantener el mismo user-agent que usó el script de captura ayuda a no levantar sospechas
     userAgent:
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
   });
-
   return { browser, context };
+}
+
+/** Mantiene compatibilidad con código viejo si lo hubiera. */
+export async function getBrowser(): Promise<Browser> {
+  const { browser } = await getAuthenticatedContext();
+  return browser;
 }
