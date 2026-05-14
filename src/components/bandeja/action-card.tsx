@@ -24,6 +24,8 @@ import {
   confirmAction,
   discardAction,
   resolveClientByName,
+  retryFitune,
+  markDoneManually,
   type ClientMatch,
 } from "@/app/bandeja/actions";
 import { cn } from "@/lib/utils";
@@ -153,6 +155,20 @@ export function ActionCard({ action }: Props) {
         toast.error(result.error ?? "Error");
       }
     });
+  }
+
+  // Vista especial para rows en estado fitune_pending — guardó OK en Supabase
+  // pero FitTune falló (sesión expirada, Cloudflare, etc). Mostramos error +
+  // opciones de Reintentar / Marcar como hecho a mano.
+  if (action.status === "fitune_pending" && !done) {
+    return (
+      <RetryCard
+        action={action}
+        meta={meta}
+        Icon={Icon}
+        onDone={(kind) => setDone(kind === "retried" ? "confirmed" : "confirmed")}
+      />
+    );
   }
 
   if (done) {
@@ -543,4 +559,121 @@ function relativeTime(iso: string): string {
   if (hr < 24) return `hace ${hr} h`;
   const days = Math.floor(hr / 24);
   return `hace ${days} d`;
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// RetryCard — para rows en estado fitune_pending
+// ──────────────────────────────────────────────────────────────────────────
+
+function RetryCard({
+  action,
+  meta,
+  Icon,
+  onDone,
+}: {
+  action: PendingActionRow;
+  meta: { icon: React.ComponentType<{ className?: string }>; label: string; accent: string };
+  Icon: React.ComponentType<{ className?: string }>;
+  onDone: (kind: "retried" | "manual") => void;
+}) {
+  const [isPending, startTransition] = useTransition();
+
+  function onRetry() {
+    startTransition(async () => {
+      const result = await retryFitune(action.id);
+      if (result.ok) {
+        toast.success("FitTune procesó la acción");
+        onDone("retried");
+      } else {
+        toast.error(result.error ?? "Reintento falló");
+      }
+    });
+  }
+
+  function onManual() {
+    startTransition(async () => {
+      const result = await markDoneManually(action.id);
+      if (result.ok) {
+        toast("Marcado como hecho a mano");
+        onDone("manual");
+      } else {
+        toast.error(result.error ?? "Error");
+      }
+    });
+  }
+
+  return (
+    <article className="bg-card border border-destructive/40 rounded-2xl p-6 relative overflow-hidden">
+      <div className={cn("absolute top-0 left-0 w-[3px] h-full", meta.accent)} />
+
+      <div className="flex items-start justify-between gap-4 mb-4">
+        <div className="flex items-center gap-3">
+          <div
+            className={cn(
+              "w-8 h-8 rounded-lg grid place-items-center",
+              action.type === "cliente" && "bg-primary-soft text-primary",
+              action.type === "membresia" && "bg-gold-soft text-gold",
+              action.type === "reserva" && "bg-success/10 text-success"
+            )}
+          >
+            <Icon className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="text-[10px] uppercase tracking-[0.14em] text-destructive font-medium leading-none">
+              Pendiente en FitTune
+            </div>
+            <div className="text-[15px] font-semibold text-foreground mt-1">
+              {meta.label}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-muted-foreground">{relativeTime(action.created_at)}</span>
+        </div>
+      </div>
+
+      <div className="bg-primary-tint border-l-2 border-primary-soft px-4 py-3 rounded-r-lg mb-4">
+        <div className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground font-medium mb-1">
+          Mensaje original
+        </div>
+        <div className="font-serif italic text-base text-foreground/80">
+          &ldquo;{action.raw_message}&rdquo;
+        </div>
+      </div>
+
+      <div className="flex items-start gap-3 bg-destructive/10 border border-destructive/30 rounded-lg p-3 mb-4 text-sm">
+        <CircleAlert className="w-4 h-4 text-destructive mt-0.5 flex-shrink-0" />
+        <div className="text-foreground/85">
+          <strong>FitTune no procesó esto.</strong>
+          <span className="block mt-0.5 text-foreground/70">
+            La parte local (Supabase) sí quedó guardada. Solo falta sincronizar con FitTune.
+          </span>
+          {action.fitune_error && (
+            <span className="block mt-1.5 text-xs text-muted-foreground font-mono break-all">
+              {action.fitune_error}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-end gap-2 pt-4 border-t border-border">
+        <button
+          onClick={onManual}
+          disabled={isPending}
+          className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition disabled:opacity-50"
+          title="Si ya hiciste la acción manualmente en FitTune"
+        >
+          Marcar como hecho a mano
+        </button>
+        <button
+          onClick={onRetry}
+          disabled={isPending}
+          className="px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-2"
+        >
+          <Check className="w-3.5 h-3.5" />
+          {isPending ? "Reintentando..." : "Reintentar en FitTune"}
+        </button>
+      </div>
+    </article>
+  );
 }

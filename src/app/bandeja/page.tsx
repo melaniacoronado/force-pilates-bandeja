@@ -15,10 +15,12 @@ export default async function BandejaPage() {
 
   const supabase = createServiceClient();
 
+  // Incluimos 'fitune_pending' además de 'pending' porque esos rows
+  // necesitan que Fátima les dé "Reintentar" después de que se regenere la sesión.
   const { data: pending, error } = await supabase
     .from("pending_actions")
     .select("*")
-    .eq("status", "pending")
+    .in("status", ["pending", "fitune_pending"])
     .order("created_at", { ascending: false });
 
   if (error) {

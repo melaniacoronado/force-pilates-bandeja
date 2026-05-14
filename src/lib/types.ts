@@ -63,9 +63,11 @@ export interface PendingActionRow {
   raw_message: string;
   parsed_data: Record<string, unknown>;
   warnings: string[];
-  status: "pending" | "confirmed" | "discarded" | "error";
+  status: "pending" | "confirmed" | "discarded" | "error" | "fitune_pending";
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
   fitune_response: Record<string, unknown> | null;
+  fitune_error: string | null;
+  confirm_payload: Record<string, unknown> | null;
 }

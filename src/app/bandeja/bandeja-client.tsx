@@ -41,16 +41,20 @@ export function BandejaClient({ initialActions, initialCounts }: Props) {
 
           if (payload.eventType === "INSERT") {
             const row = payload.new as PendingActionRow;
-            if (row.status === "pending") {
+            if (row.status === "pending" || row.status === "fitune_pending") {
               setActions((prev) => [row, ...prev]);
               // La notif del sistema la dispara el webhook vía Web Push.
               // Aquí solo actualizamos la UI en vivo.
             }
           } else if (payload.eventType === "UPDATE") {
             const row = payload.new as PendingActionRow;
+            const isVisible =
+              row.status === "pending" || row.status === "fitune_pending";
             setActions((prev) =>
-              row.status === "pending"
-                ? prev.map((a) => (a.id === row.id ? row : a))
+              isVisible
+                ? prev.some((a) => a.id === row.id)
+                  ? prev.map((a) => (a.id === row.id ? row : a))
+                  : [row, ...prev]
                 : prev.filter((a) => a.id !== row.id)
             );
           } else if (payload.eventType === "DELETE") {

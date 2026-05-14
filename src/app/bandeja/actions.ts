@@ -110,6 +110,67 @@ type ConfirmPayload =
   | ConfirmMembershipPayload
   | ConfirmReservationPayload;
 
+/**
+ * Ejecuta SOLO la parte de FitTune para un payload dado.
+ * No toca Supabase local — asume que esa parte ya está hecha.
+ * Usado por confirmAction (primer intento) y retryFitune (después de una falla).
+ */
+async function executeFituneFromPayload(
+  payload: ConfirmPayload
+): Promise<{ ok: boolean; error?: string; detail?: string }> {
+  if (payload.type === "cliente") {
+    const { crearCliente } = await import("@/lib/fitune/executor");
+    return crearCliente({
+      nombre: payload.nombre,
+      apellido: payload.apellido,
+      email: payload.email.toLowerCase(),
+    });
+  }
+
+  if (payload.type === "membresia") {
+    const supabase = createServiceClient();
+    const { data: clientData } = await supabase
+      .from("clients")
+      .select("nombre, apellido")
+      .eq("id", payload.cliente_id)
+      .single();
+
+    if (!clientData) {
+      return { ok: false, error: "Cliente no encontrado en Supabase" };
+    }
+
+    const { asignarMembresia } = await import("@/lib/fitune/executor");
+    return asignarMembresia({
+      cliente_nombre_completo: `${clientData.nombre} ${clientData.apellido}`,
+      paquete: payload.paquete,
+      metodo_pago: payload.metodo_pago,
+    });
+  }
+
+  if (payload.type === "reserva") {
+    const supabase = createServiceClient();
+    const { data: clientData } = await supabase
+      .from("clients")
+      .select("nombre, apellido")
+      .eq("id", payload.cliente_id)
+      .single();
+
+    if (!clientData) {
+      return { ok: false, error: "Cliente no encontrado en Supabase" };
+    }
+
+    const { registrarReserva } = await import("@/lib/fitune/executor");
+    return registrarReserva({
+      cliente_nombre_completo: `${clientData.nombre} ${clientData.apellido}`,
+      clase: payload.clase,
+      fecha: payload.fecha,
+      hora: payload.hora,
+    });
+  }
+
+  return { ok: false, error: "Tipo de acción desconocido" };
+}
+
 export async function confirmAction(
   pendingId: string,
   payload: ConfirmPayload
@@ -117,6 +178,7 @@ export async function confirmAction(
   const supabase = createServiceClient();
 
   try {
+    // ─── Paso 1: aplicar cambios locales en Supabase ────────────────────────
     if (payload.type === "cliente") {
       const { error } = await supabase.from("clients").insert({
         nombre: payload.nombre,
@@ -124,28 +186,9 @@ export async function confirmAction(
         email: payload.email.toLowerCase(),
       });
       if (error) throw error;
-
-      // Ejecutar en FitTune (import dinámico para no bundlear playwright)
-      const { crearCliente } = await import("@/lib/fitune/executor");
-      const fituneResult = await crearCliente({
-        nombre: payload.nombre,
-        apellido: payload.apellido,
-        email: payload.email.toLowerCase(),
-      });
-      if (!fituneResult.ok) {
-        console.warn("[confirmAction] FitTune crearCliente falló:", fituneResult.error, fituneResult.detail);
-        // No lanzamos error — Supabase ya registró, Fátima puede hacer el alta en FitTune manualmente
-      }
     }
 
     if (payload.type === "membresia") {
-      // Obtener nombre completo del cliente para FitTune
-      const { data: clientData } = await supabase
-        .from("clients")
-        .select("nombre, apellido")
-        .eq("id", payload.cliente_id)
-        .single();
-
       const { error } = await supabase.from("memberships").insert({
         client_id: payload.cliente_id,
         paquete: payload.paquete,
@@ -155,23 +198,9 @@ export async function confirmAction(
         sesiones_usadas: 0,
       });
       if (error) throw error;
-
-      // Ejecutar en FitTune (import dinámico para no bundlear playwright)
-      if (clientData) {
-        const { asignarMembresia } = await import("@/lib/fitune/executor");
-        const fituneResult = await asignarMembresia({
-          cliente_nombre_completo: `${clientData.nombre} ${clientData.apellido}`,
-          paquete: payload.paquete,
-          metodo_pago: payload.metodo_pago,
-        });
-        if (!fituneResult.ok) {
-          console.warn("[confirmAction] FitTune asignarMembresia falló:", fituneResult.error, fituneResult.detail);
-        }
-      }
     }
 
     if (payload.type === "reserva") {
-      // Buscar paquete activo del cliente
       const today = new Date().toISOString().slice(0, 10);
       const { data: activeMembership } = await supabase
         .from("memberships")
@@ -183,13 +212,9 @@ export async function confirmAction(
         .maybeSingle();
 
       if (!activeMembership) {
-        return {
-          ok: false,
-          error: "El cliente no tiene paquete activo",
-        };
+        return { ok: false, error: "El cliente no tiene paquete activo" };
       }
 
-      // Si no es Ilimitado, verifica que queden sesiones
       if (activeMembership.paquete !== "Ilimitado") {
         const restantes =
           (activeMembership.sesiones_totales ?? 0) -
@@ -202,7 +227,6 @@ export async function confirmAction(
         }
       }
 
-      // Descontar una sesión (excepto Ilimitado)
       if (activeMembership.paquete !== "Ilimitado") {
         const { error: updErr } = await supabase
           .from("memberships")
@@ -212,35 +236,53 @@ export async function confirmAction(
           .eq("id", activeMembership.id);
         if (updErr) throw updErr;
       }
-
-      // Obtener nombre completo del cliente para FitTune
-      const { data: clientData } = await supabase
-        .from("clients")
-        .select("nombre, apellido")
-        .eq("id", payload.cliente_id)
-        .single();
-
-      // Ejecutar reserva en FitTune (import dinámico para no bundlear playwright)
-      if (clientData) {
-        const { registrarReserva } = await import("@/lib/fitune/executor");
-        const fituneResult = await registrarReserva({
-          cliente_nombre_completo: `${clientData.nombre} ${clientData.apellido}`,
-          clase: payload.clase,
-          fecha: payload.fecha,
-          hora: payload.hora,
-        });
-        if (!fituneResult.ok) {
-          console.warn("[confirmAction] FitTune registrarReserva falló:", fituneResult.error, fituneResult.detail);
-        }
-      }
     }
 
-    // Marcar acción como confirmada
+    // ─── Paso 2: persistir el payload por si tenemos que reintentar ─────────
+    // Guardamos ANTES de llamar a FitTune para que si esa parte falla,
+    // ya tengamos el payload para el retry desde /bandeja.
+    await supabase
+      .from("pending_actions")
+      .update({ confirm_payload: payload })
+      .eq("id", pendingId);
+
+    // ─── Paso 3: ejecutar en FitTune ────────────────────────────────────────
+    const fituneResult = await executeFituneFromPayload(payload);
+
+    if (!fituneResult.ok) {
+      // Supabase ya está OK; FitTune no. Dejamos la row en 'fitune_pending'
+      // para que Fátima pueda darle "Reintentar" desde /bandeja una vez que
+      // Mel regenere la sesión (o lo que sea que haya fallado se resuelva).
+      console.warn(
+        "[confirmAction] FitTune falló, marcando fitune_pending:",
+        fituneResult.error,
+        fituneResult.detail
+      );
+
+      const { error: pendingErr } = await supabase
+        .from("pending_actions")
+        .update({
+          status: "fitune_pending",
+          fitune_error: `${fituneResult.error}${fituneResult.detail ? `: ${fituneResult.detail}` : ""}`.slice(0, 500),
+        })
+        .eq("id", pendingId);
+
+      if (pendingErr) console.error("[confirmAction] update fitune_pending falló:", pendingErr);
+
+      revalidatePath("/bandeja");
+      return {
+        ok: false,
+        error: `Guardado local OK, pero FitTune no procesó (${fituneResult.error}). Puedes reintentar desde la bandeja.`,
+      };
+    }
+
+    // ─── Paso 4: todo OK ────────────────────────────────────────────────────
     const { error: pendingErr } = await supabase
       .from("pending_actions")
       .update({
         status: "confirmed",
         confirmed_at: new Date().toISOString(),
+        fitune_response: {},
       })
       .eq("id", pendingId);
 
@@ -253,6 +295,102 @@ export async function confirmAction(
     const message = err instanceof Error ? err.message : "Unknown error";
     return { ok: false, error: message };
   }
+}
+
+/**
+ * Reintenta SOLO la parte de FitTune para una acción en estado 'fitune_pending'.
+ * Lee el confirm_payload guardado y vuelve a llamar al executor.
+ * NO toca la parte local (clients/memberships/sesiones_usadas) porque ya está
+ * persistida desde el confirmAction original.
+ */
+export async function retryFitune(
+  pendingId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = createServiceClient();
+
+  const { data: row, error: fetchErr } = await supabase
+    .from("pending_actions")
+    .select("status, confirm_payload")
+    .eq("id", pendingId)
+    .maybeSingle();
+
+  if (fetchErr || !row) {
+    return { ok: false, error: "No se encontró la acción" };
+  }
+
+  if (row.status !== "fitune_pending") {
+    return {
+      ok: false,
+      error: `La acción está en estado ${row.status}, no se puede reintentar`,
+    };
+  }
+
+  if (!row.confirm_payload) {
+    return {
+      ok: false,
+      error: "No hay payload guardado para reintentar",
+    };
+  }
+
+  const payload = row.confirm_payload as ConfirmPayload;
+  const fituneResult = await executeFituneFromPayload(payload);
+
+  if (!fituneResult.ok) {
+    await supabase
+      .from("pending_actions")
+      .update({
+        fitune_error: `${fituneResult.error}${fituneResult.detail ? `: ${fituneResult.detail}` : ""}`.slice(0, 500),
+      })
+      .eq("id", pendingId);
+
+    revalidatePath("/bandeja");
+    return {
+      ok: false,
+      error: `FitTune sigue fallando: ${fituneResult.error}`,
+    };
+  }
+
+  // Éxito: marcamos confirmed
+  await supabase
+    .from("pending_actions")
+    .update({
+      status: "confirmed",
+      confirmed_at: new Date().toISOString(),
+      fitune_response: {},
+      fitune_error: null,
+    })
+    .eq("id", pendingId);
+
+  revalidatePath("/bandeja");
+  return { ok: true };
+}
+
+/**
+ * Marca una acción 'fitune_pending' como 'confirmed' SIN llamar a FitTune.
+ * Para cuando Fátima procesó el caso a mano en su navegador y solo quiere
+ * sacar el row de la bandeja.
+ */
+export async function markDoneManually(
+  pendingId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = createServiceClient();
+
+  const { error } = await supabase
+    .from("pending_actions")
+    .update({
+      status: "confirmed",
+      confirmed_at: new Date().toISOString(),
+      fitune_response: { manual: true },
+    })
+    .eq("id", pendingId)
+    .eq("status", "fitune_pending");
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  revalidatePath("/bandeja");
+  return { ok: true };
 }
 
 export async function discardAction(
