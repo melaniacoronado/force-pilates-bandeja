@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { parseMessage } from "@/lib/parser";
 import { createServiceClient } from "@/lib/supabase/server";
+import { sendPushToFatima, buildPushBody } from "@/lib/push";
 
 /**
  * GET — handshake de Meta para verificar el webhook.
@@ -114,6 +115,17 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
             console.error("[webhook] insert error:", error);
           } else {
             console.log("[webhook] inserted pending_action id:", data?.id);
+
+            // Push notification a Fátima (best-effort, no bloquea el 200 a Meta)
+            try {
+              const { title, body } = buildPushBody({
+                type: result.parsed.type,
+                parsed_data: result.parsed.data as Record<string, unknown>,
+              });
+              await sendPushToFatima({ title, body, actionId: data?.id });
+            } catch (pushErr) {
+              console.error("[webhook] push error:", pushErr);
+            }
           }
         } catch (err) {
           console.error("[webhook] parser/insert exception:", err);

@@ -1,0 +1,150 @@
+import webpush from "web-push";
+import { createServiceClient } from "@/lib/supabase/server";
+
+/**
+ * Web Push helper para Force Pilates Bandeja.
+ *
+ * Uso típico (desde el webhook después de un insert en pending_actions):
+ *   await sendPushToFatima({
+ *     title: "Nueva reserva",
+ *     body: "Maria López — Mat Pilates jueves 7am",
+ *     actionId: row.id,
+ *   });
+ *
+ * Si una subscripción está expirada (HTTP 404/410), la borra de la tabla para
+ * no seguir intentando.
+ */
+
+interface PushPayload {
+  title: string;
+  body: string;
+  actionId?: string | null;
+}
+
+let vapidConfigured = false;
+
+function configureVapid() {
+  if (vapidConfigured) return;
+
+  const publicKey = process.env.VAPID_PUBLIC_KEY;
+  const privateKey = process.env.VAPID_PRIVATE_KEY;
+  const subject = process.env.VAPID_SUBJECT || "mailto:melaniahdzcoronado@gmail.com";
+
+  if (!publicKey || !privateKey) {
+    throw new Error(
+      "VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY no configuradas en env"
+    );
+  }
+
+  webpush.setVapidDetails(subject, publicKey, privateKey);
+  vapidConfigured = true;
+}
+
+export async function sendPushToFatima(payload: PushPayload): Promise<void> {
+  try {
+    configureVapid();
+  } catch (err) {
+    console.warn("[push] VAPID no configurado, skip:", (err as Error).message);
+    return;
+  }
+
+  const supabase = createServiceClient();
+
+  const { data: subs, error } = await supabase
+    .from("push_subscriptions")
+    .select("endpoint, p256dh, auth");
+
+  if (error) {
+    console.error("[push] fetch subscriptions error:", error);
+    return;
+  }
+
+  if (!subs || subs.length === 0) {
+    console.log("[push] no hay subscripciones registradas, skip");
+    return;
+  }
+
+  const body = JSON.stringify({
+    title: payload.title,
+    body: payload.body,
+    actionId: payload.actionId ?? null,
+  });
+
+  const results = await Promise.allSettled(
+    subs.map((sub) =>
+      webpush.sendNotification(
+        {
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.p256dh, auth: sub.auth },
+        },
+        body
+      )
+    )
+  );
+
+  // Limpiar subscripciones muertas (404 = endpoint inexistente, 410 = gone)
+  const deadEndpoints: string[] = [];
+  results.forEach((r, i) => {
+    if (r.status === "rejected") {
+      const err = r.reason as { statusCode?: number; message?: string };
+      console.warn(
+        "[push] sendNotification fail:",
+        err.statusCode,
+        err.message
+      );
+      if (err.statusCode === 404 || err.statusCode === 410) {
+        deadEndpoints.push(subs[i].endpoint);
+      }
+    }
+  });
+
+  if (deadEndpoints.length > 0) {
+    console.log("[push] limpiando", deadEndpoints.length, "endpoint(s) muertos");
+    await supabase
+      .from("push_subscriptions")
+      .delete()
+      .in("endpoint", deadEndpoints);
+  }
+}
+
+/**
+ * Construye un body amigable a partir de un row de pending_actions.
+ * "Tipo + entidad" según preferencia de Mel.
+ */
+export function buildPushBody(action: {
+  type: "cliente" | "membresia" | "reserva";
+  parsed_data: Record<string, unknown>;
+}): { title: string; body: string } {
+  const data = action.parsed_data as Record<string, string | null | undefined>;
+
+  if (action.type === "cliente") {
+    const nombre = [data.nombre, data.apellido].filter(Boolean).join(" ");
+    return {
+      title: "Nuevo cliente",
+      body: nombre ? `Alta: ${nombre}` : "Alta de cliente nuevo",
+    };
+  }
+
+  if (action.type === "membresia") {
+    const cliente = data.cliente_nombre ?? "Cliente";
+    const paquete = data.paquete ?? data.paquete_raw ?? "paquete";
+    return {
+      title: "Nueva membresía",
+      body: `${cliente} — ${paquete}`,
+    };
+  }
+
+  if (action.type === "reserva") {
+    const cliente = data.cliente_nombre ?? "Cliente";
+    const clase = data.clase ?? data.clase_raw ?? "clase";
+    const fecha = data.fecha ?? "";
+    const hora = data.hora ?? "";
+    const when = [fecha, hora].filter(Boolean).join(" ");
+    return {
+      title: "Nueva reserva",
+      body: when ? `${cliente} — ${clase} ${when}` : `${cliente} — ${clase}`,
+    };
+  }
+
+  return { title: "Nueva acción pendiente", body: "Abre la bandeja" };
+}

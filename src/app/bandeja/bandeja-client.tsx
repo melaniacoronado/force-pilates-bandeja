@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bell } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { ActionCard } from "@/components/bandeja/action-card";
+import { NotificationBanner } from "@/components/bandeja/notification-banner";
 import type { PendingActionRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -42,11 +43,8 @@ export function BandejaClient({ initialActions, initialCounts }: Props) {
             const row = payload.new as PendingActionRow;
             if (row.status === "pending") {
               setActions((prev) => [row, ...prev]);
-              if (Notification.permission === "granted") {
-                new Notification("Nueva acción pendiente", {
-                  body: `${row.type} · ${row.raw_message.slice(0, 60)}`,
-                });
-              }
+              // La notif del sistema la dispara el webhook vía Web Push.
+              // Aquí solo actualizamos la UI en vivo.
             }
           } else if (payload.eventType === "UPDATE") {
             const row = payload.new as PendingActionRow;
@@ -65,10 +63,6 @@ export function BandejaClient({ initialActions, initialCounts }: Props) {
         console.log("[Realtime] subscribe status:", status);
         if (err) console.error("[Realtime] subscribe error:", err);
       });
-
-    if ("Notification" in window && Notification.permission === "default") {
-      Notification.requestPermission();
-    }
 
     return () => {
       console.log("[Realtime] unmounting subscription");
@@ -128,6 +122,8 @@ export function BandejaClient({ initialActions, initialCounts }: Props) {
           </div>
         </div>
       </header>
+
+      <NotificationBanner />
 
       {/* HERO */}
       <section className="mb-7">
