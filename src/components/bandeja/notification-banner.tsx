@@ -136,7 +136,9 @@ async function ensureSubscribed(): Promise<boolean> {
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        // Cast porque el tipo de Uint8Array en lib.dom moderno es ArrayBufferLike,
+        // pero subscribe() espera BufferSource estricto. En runtime es válido.
+        applicationServerKey: urlBase64ToUint8Array(vapidKey) as BufferSource,
       });
     }
 
