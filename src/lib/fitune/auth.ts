@@ -9,7 +9,7 @@
  */
 
 import type { Page } from "playwright-core";
-import { FituneSessionExpiredError } from "./browser";
+import { throwSessionExpired } from "./session-alert";
 
 const FITUNE_HOME = "https://admin.fitune.io";
 
@@ -36,7 +36,7 @@ export async function ensureFituneSession(page: Page): Promise<void> {
 
   // Detección de Cloudflare challenge — Turnstile suele dejar el title como "Just a moment..."
   if (/just a moment/i.test(title) || url.includes("__cf_chl_")) {
-    throw new FituneSessionExpiredError(
+    await throwSessionExpired(
       `Cloudflare challenge activo (title="${title}", url=${url})`
     );
   }
@@ -49,7 +49,7 @@ export async function ensureFituneSession(page: Page): Promise<void> {
 
   // Si vemos /login o cualquier otra URL fuera de /app/, la sesión expiró
   if (url.includes("/login") || url === `${FITUNE_HOME}/` || url === FITUNE_HOME) {
-    throw new FituneSessionExpiredError(
+    await throwSessionExpired(
       `redirigido a página pre-login (url=${url}, title="${title}")`
     );
   }
@@ -63,7 +63,7 @@ export async function ensureFituneSession(page: Page): Promise<void> {
       page.url()
     );
   } catch {
-    throw new FituneSessionExpiredError(
+    await throwSessionExpired(
       `URL inesperada tras goto home (url=${url}, title="${title}")`
     );
   }

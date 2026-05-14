@@ -41,6 +41,28 @@ function configureVapid() {
 }
 
 export async function sendPushToFatima(payload: PushPayload): Promise<void> {
+  return sendPushFiltered(payload, { adminsOnly: false });
+}
+
+/**
+ * Envía un push solo a dispositivos marcados como admin (Mel).
+ * Para alertas técnicas (sesión expirada, errores) que Fátima no necesita ver.
+ *
+ * Importante: si nadie tiene is_admin=true en push_subscriptions, esta función
+ * loguea y sigue sin error — el sistema no asume que siempre hay un admin.
+ */
+export async function sendPushToAdmins(payload: PushPayload): Promise<void> {
+  return sendPushFiltered(payload, { adminsOnly: true });
+}
+
+/**
+ * Implementación interna compartida. El filtro adminsOnly decide a quién
+ * llega el push.
+ */
+async function sendPushFiltered(
+  payload: PushPayload,
+  opts: { adminsOnly: boolean }
+): Promise<void> {
   try {
     configureVapid();
   } catch (err) {
@@ -50,9 +72,15 @@ export async function sendPushToFatima(payload: PushPayload): Promise<void> {
 
   const supabase = createServiceClient();
 
-  const { data: subs, error } = await supabase
+  let query = supabase
     .from("push_subscriptions")
     .select("endpoint, p256dh, auth");
+
+  if (opts.adminsOnly) {
+    query = query.eq("is_admin", true);
+  }
+
+  const { data: subs, error } = await query;
 
   if (error) {
     console.error("[push] fetch subscriptions error:", error);
@@ -60,7 +88,9 @@ export async function sendPushToFatima(payload: PushPayload): Promise<void> {
   }
 
   if (!subs || subs.length === 0) {
-    console.log("[push] no hay subscripciones registradas, skip");
+    console.log(
+      `[push] no hay subscripciones${opts.adminsOnly ? " admin" : ""}, skip`
+    );
     return;
   }
 
