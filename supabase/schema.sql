@@ -83,15 +83,14 @@ create table pending_actions (
   fitune_error text,
   -- Quien confirmó (cuando agregamos auth)
   confirmed_by uuid,
-  -- ID del mensaje de WhatsApp (para idempotencia ante retries de Meta)
-  whatsapp_message_id text
+  -- ID del mensaje de WhatsApp (para idempotencia ante retries de Meta).
+  -- UNIQUE constraint completa (no partial index) para que ON CONFLICT funcione.
+  -- Postgres permite múltiples NULL en UNIQUE por default.
+  whatsapp_message_id text unique
 );
 
 create index idx_pending_status on pending_actions (status, created_at desc);
 create index idx_pending_type on pending_actions (type, status);
-create unique index idx_pending_whatsapp_msg_id
-  on pending_actions (whatsapp_message_id)
-  where whatsapp_message_id is not null;
 
 -- Trigger para updated_at
 create or replace function set_updated_at() returns trigger as $$
