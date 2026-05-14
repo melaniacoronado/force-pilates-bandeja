@@ -1,0 +1,25 @@
+{
+  "name": "FORCE Bandeja",
+  "short_name": "FORCE",
+  "description": "Bandeja de acciones de Force Pilates Studio",
+  "start_url": "/bandeja",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f7f6f1",
+  "theme_color": "#111184",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

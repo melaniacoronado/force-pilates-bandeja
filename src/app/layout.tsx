@@ -19,6 +19,17 @@ const instrument = Instrument_Serif({
 export const metadata: Metadata = {
   title: "FORCE — Bandeja de acciones",
   description: "Bandeja de reservas y acciones de Force Pilates Studio",
+  manifest: "/manifest.webmanifest",
+  themeColor: "#111184",
+  appleWebApp: {
+    capable: true,
+    title: "FORCE",
+    statusBarStyle: "default",
+  },
+  icons: {
+    icon: "/icon-192.png",
+    apple: "/icon-192.png",
+  },
 };
 
 export default function RootLayout({
