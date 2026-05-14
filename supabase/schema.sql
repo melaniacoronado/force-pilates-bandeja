@@ -82,11 +82,16 @@ create table pending_actions (
   fitune_response jsonb,
   fitune_error text,
   -- Quien confirmó (cuando agregamos auth)
-  confirmed_by uuid
+  confirmed_by uuid,
+  -- ID del mensaje de WhatsApp (para idempotencia ante retries de Meta)
+  whatsapp_message_id text
 );
 
 create index idx_pending_status on pending_actions (status, created_at desc);
 create index idx_pending_type on pending_actions (type, status);
+create unique index idx_pending_whatsapp_msg_id
+  on pending_actions (whatsapp_message_id)
+  where whatsapp_message_id is not null;
 
 -- Trigger para updated_at
 create or replace function set_updated_at() returns trigger as $$

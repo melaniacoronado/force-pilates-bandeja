@@ -107,6 +107,74 @@ const model = genAI.getGenerativeModel({
   },
 });
 
+/**
+ * Detecta si un error de Gemini es transitorio (vale la pena reintentar)
+ * vs permanente (input inválido, auth, etc).
+ *
+ * Transitorios: 5xx, 429 rate limit, network errors sin status.
+ * Permanentes: 4xx que NO sean 429 (400 bad request, 401 auth, 403 forbidden).
+ */
+function isTransientError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const message = err.message || "";
+
+  // El SDK de @google/generative-ai pone el status en el message
+  // como "[503 Service Unavailable]" o similar.
+  const statusMatch = message.match(/\[(\d{3})/);
+  const status = statusMatch ? parseInt(statusMatch[1], 10) : null;
+
+  if (status !== null) {
+    return status >= 500 || status === 429;
+  }
+
+  // Sin status explícito: probable network error (fetch failed, timeout, etc).
+  const networkSignals = [
+    "fetch failed",
+    "ECONNRESET",
+    "ETIMEDOUT",
+    "ENOTFOUND",
+    "timeout",
+    "aborted",
+  ];
+  return networkSignals.some((sig) => message.toLowerCase().includes(sig.toLowerCase()));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Llama a Gemini con hasta 3 intentos, backoff exponencial 1s/2s/4s.
+ * Solo reintenta errores transitorios — los permanentes los relanza inmediato.
+ */
+async function generateWithRetry(userPrompt: string): Promise<string> {
+  const delays = [1000, 2000, 4000];
+  let lastErr: unknown;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const result = await model.generateContent(userPrompt);
+      if (attempt > 0) {
+        console.log(`[parser] OK en intento ${attempt + 1}`);
+      }
+      return result.response.text().trim();
+    } catch (err) {
+      lastErr = err;
+      const transient = isTransientError(err);
+      console.warn(
+        `[parser] intento ${attempt + 1}/3 falló (transient=${transient}):`,
+        (err as Error).message
+      );
+      if (!transient || attempt === 2) {
+        throw err;
+      }
+      await sleep(delays[attempt]);
+    }
+  }
+
+  throw lastErr;
+}
+
 export async function parseMessage(
   rawMessage: string,
   channel: Channel,
@@ -120,8 +188,7 @@ Mensaje a parsear:
 ${rawMessage}
 """`;
 
-  const result = await model.generateContent(userPrompt);
-  const rawText = result.response.text().trim();
+  const rawText = await generateWithRetry(userPrompt);
 
   let parsed: ParsedAction | null = null;
   let intent: ParseResult["intent"] = "unknown";

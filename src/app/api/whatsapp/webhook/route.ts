@@ -85,36 +85,58 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
           console.log("[webhook] parser intent:", result.intent);
 
           if (result.intent === "unknown" || !result.parsed) {
-            const { error } = await supabase.from("pending_actions").insert({
-              type: "cliente",
-              channel: "whatsapp",
-              raw_message: text,
-              parsed_data: { rawResponse: result.rawResponse },
-              warnings: ["intent no reconocido"],
-              status: "error",
-              fitune_error: "Parser no detectó intent",
-            });
-            if (error) console.error("[webhook] insert error (unknown):", error);
+            // Upsert idempotente: si Meta reintenta y ya existe un row con
+            // este msg.id, el insert se ignora silenciosamente.
+            const { data: unknownRow, error } = await supabase
+              .from("pending_actions")
+              .upsert(
+                {
+                  type: "cliente",
+                  channel: "whatsapp",
+                  raw_message: text,
+                  parsed_data: { rawResponse: result.rawResponse },
+                  warnings: ["intent no reconocido"],
+                  status: "error",
+                  fitune_error: "Parser no detectó intent",
+                  whatsapp_message_id: msg.id,
+                },
+                { onConflict: "whatsapp_message_id", ignoreDuplicates: true }
+              )
+              .select()
+              .maybeSingle();
+
+            if (error) {
+              console.error("[webhook] insert error (unknown):", error);
+            } else if (!unknownRow) {
+              console.log("[webhook] duplicate msg.id, skipping (unknown):", msg.id);
+            }
             continue;
           }
 
           const { data, error } = await supabase
             .from("pending_actions")
-            .insert({
-              type: result.parsed.type,
-              channel: "whatsapp",
-              raw_message: text,
-              parsed_data: result.parsed.data,
-              warnings: result.parsed.warnings,
-              status: "pending",
-            })
+            .upsert(
+              {
+                type: result.parsed.type,
+                channel: "whatsapp",
+                raw_message: text,
+                parsed_data: result.parsed.data,
+                warnings: result.parsed.warnings,
+                status: "pending",
+                whatsapp_message_id: msg.id,
+              },
+              { onConflict: "whatsapp_message_id", ignoreDuplicates: true }
+            )
             .select()
-            .single();
+            .maybeSingle();
 
           if (error) {
             console.error("[webhook] insert error:", error);
+          } else if (!data) {
+            // Row ya existía (Meta reintentó el webhook). No re-disparamos push.
+            console.log("[webhook] duplicate msg.id, skipping push:", msg.id);
           } else {
-            console.log("[webhook] inserted pending_action id:", data?.id);
+            console.log("[webhook] inserted pending_action id:", data.id);
 
             // Push notification a Fátima (best-effort, no bloquea el 200 a Meta)
             try {
@@ -122,13 +144,57 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
                 type: result.parsed.type,
                 parsed_data: result.parsed.data as Record<string, unknown>,
               });
-              await sendPushToFatima({ title, body, actionId: data?.id });
+              await sendPushToFatima({ title, body, actionId: data.id });
             } catch (pushErr) {
               console.error("[webhook] push error:", pushErr);
             }
           }
         } catch (err) {
+          // Llegamos acá si parseMessage agotó sus 3 retries y todavía falla,
+          // o si el insert reventó. Insertamos un row de fallback para que
+          // Fátima vea que llegó un mensaje aunque no se haya parseado.
+          // El upsert por msg.id evita duplicar si Meta reintenta.
           console.error("[webhook] parser/insert exception:", err);
+
+          const errMsg =
+            err instanceof Error ? err.message : "Error desconocido";
+
+          const { data: fallbackRow, error: fallbackErr } = await supabase
+            .from("pending_actions")
+            .upsert(
+              {
+                type: "cliente",
+                channel: "whatsapp",
+                raw_message: text,
+                parsed_data: {},
+                warnings: ["Parser no disponible — procesa manualmente"],
+                status: "error",
+                fitune_error: `Parser temporalmente no disponible: ${errMsg.slice(0, 200)}`,
+                whatsapp_message_id: msg.id,
+              },
+              { onConflict: "whatsapp_message_id", ignoreDuplicates: true }
+            )
+            .select()
+            .maybeSingle();
+
+          if (fallbackErr) {
+            console.error("[webhook] fallback insert error:", fallbackErr);
+          } else if (!fallbackRow) {
+            console.log("[webhook] duplicate msg.id, skipping fallback push:", msg.id);
+          } else {
+            console.log("[webhook] fallback row inserted:", fallbackRow.id);
+
+            // También avisar por push para que Fátima sepa que hay algo que revisar
+            try {
+              await sendPushToFatima({
+                title: "Mensaje sin procesar",
+                body: "El parser falló — revisa la bandeja",
+                actionId: fallbackRow.id,
+              });
+            } catch (pushErr) {
+              console.error("[webhook] fallback push error:", pushErr);
+            }
+          }
         }
       }
     }
