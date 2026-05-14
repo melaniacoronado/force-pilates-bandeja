@@ -199,7 +199,6 @@ export function ActionCard({ action }: Props) {
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs">
-          <ChannelBadge channel={action.channel} />
           <span className="text-muted-foreground">{relativeTime(action.created_at)}</span>
         </div>
       </div>
@@ -532,21 +531,6 @@ function Field({
       </label>
       {children}
     </div>
-  );
-}
-
-function ChannelBadge({ channel }: { channel: string }) {
-  if (channel === "whatsapp") {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full text-white bg-wa">
-        WhatsApp
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full text-white bg-gradient-to-br from-[#f09433] via-[#dc2743] to-[#bc1888]">
-      Instagram
-    </span>
   );
 }
 
