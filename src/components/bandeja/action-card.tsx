@@ -41,6 +41,13 @@ import { cn } from "@/lib/utils";
 
 interface Props {
   action: PendingActionRow;
+  /**
+   * Cuando true, la card aplica un anillo dorado temporal — usado cuando se
+   * llega a /bandeja desde una notif push para que Fátima identifique de un
+   * vistazo cuál acción corresponde a la notif. El padre se encarga de
+   * limpiar el flag después de ~2.5s.
+   */
+  highlighted?: boolean;
 }
 
 const TYPE_META = {
@@ -70,7 +77,7 @@ const TYPE_META = {
   },
 } as const;
 
-export function ActionCard({ action }: Props) {
+export function ActionCard({ action, highlighted = false }: Props) {
   const meta = TYPE_META[action.type as keyof typeof TYPE_META];
   const Icon = meta.icon;
   const [isPending, startTransition] = useTransition();
@@ -136,12 +143,18 @@ export function ActionCard({ action }: Props) {
   }
 
   if (action.status === "fitune_pending" && !done) {
-    return <RetryCard action={action} meta={meta} Icon={Icon} onDone={() => setDone("confirmed")} />;
+    return <RetryCard action={action} meta={meta} Icon={Icon} highlighted={highlighted} onDone={() => setDone("confirmed")} />;
   }
 
   if (done) {
     return (
-      <div className="flex items-center gap-3 bg-card border border-border rounded-2xl px-4 py-3 opacity-40 transition-opacity duration-500">
+      <div
+        data-action-id={action.id}
+        className={cn(
+          "flex items-center gap-3 bg-card border border-border rounded-2xl px-4 py-3 opacity-40 transition-all duration-500",
+          highlighted && "ring-2 ring-gold ring-offset-2 ring-offset-background opacity-100"
+        )}
+      >
         <div className={cn("w-7 h-7 rounded-xl grid place-items-center shrink-0",
           done === "confirmed" ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"
         )}>
@@ -156,11 +169,15 @@ export function ActionCard({ action }: Props) {
   }
 
   return (
-    <article className={cn(
-      "bg-card border border-border rounded-2xl overflow-hidden",
-      "border-t-[3px]", meta.accent,
-      "transition-all duration-200 hover:shadow-[0_6px_28px_-8px_hsl(var(--foreground)/0.12)]"
-    )}>
+    <article
+      data-action-id={action.id}
+      className={cn(
+        "bg-card border border-border rounded-2xl overflow-hidden",
+        "border-t-[3px]", meta.accent,
+        "transition-all duration-500 hover:shadow-[0_6px_28px_-8px_hsl(var(--foreground)/0.12)]",
+        highlighted && "ring-2 ring-gold ring-offset-2 ring-offset-background shadow-[0_0_24px_-4px_hsl(var(--gold)/0.55)]"
+      )}
+    >
       {/* ── Card header band ──────────────────────────── */}
       <div className={cn("flex items-center gap-2.5 px-4 py-3", meta.headerBg)}>
         <div className={cn("w-7 h-7 rounded-lg grid place-items-center shrink-0", meta.iconBg)}>
@@ -433,12 +450,13 @@ function relativeTime(iso: string): string {
 // ──────────────────────────────────────────────────────────────────────────
 
 function RetryCard({
-  action, meta, Icon, onDone,
+  action, meta, Icon, onDone, highlighted = false,
 }: {
   action: PendingActionRow;
   meta: typeof TYPE_META[keyof typeof TYPE_META];
   Icon: React.ComponentType<{ className?: string }>;
   onDone: () => void;
+  highlighted?: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
 
@@ -458,7 +476,13 @@ function RetryCard({
   }
 
   return (
-    <article className="bg-card border border-destructive/30 border-t-[3px] border-t-destructive rounded-2xl overflow-hidden transition-all duration-200">
+    <article
+      data-action-id={action.id}
+      className={cn(
+        "bg-card border border-destructive/30 border-t-[3px] border-t-destructive rounded-2xl overflow-hidden transition-all duration-500",
+        highlighted && "ring-2 ring-gold ring-offset-2 ring-offset-background shadow-[0_0_24px_-4px_hsl(var(--gold)/0.55)]"
+      )}
+    >
       {/* Header */}
       <div className="flex items-center gap-2.5 px-4 py-3 bg-destructive/6 dark:bg-destructive/10">
         <div className="w-7 h-7 rounded-lg bg-destructive/10 grid place-items-center shrink-0">

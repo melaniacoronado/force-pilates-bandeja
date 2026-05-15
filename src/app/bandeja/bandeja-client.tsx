@@ -49,6 +49,11 @@ const TABS: {
 export function BandejaClient({ initialActions }: Props) {
   const [actions, setActions] = useState<PendingActionRow[]>(initialActions);
   const [filter, setFilter] = useState<Filter>("all");
+  // ID de la acción que vino destacada desde una notif push — se setea
+  // por query param ?action= o por postMessage del Service Worker.
+  // Cuando está activo, la card correspondiente recibe ring dorado y se
+  // hace scrollIntoView. Se limpia solo después de ~2.5s.
+  const [highlightId, setHighlightId] = useState<string | null>(null);
 
   // Cliente Supabase estable para todo el ciclo de vida del componente.
   // useRef garantiza que el canal de Realtime y los refetches usen la
@@ -126,6 +131,13 @@ export function BandejaClient({ initialActions }: Props) {
     const onSwMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === "refresh") {
         void refetchActions();
+        // Si la notif venía de una acción específica, marcarla para
+        // scroll + highlight. Se asegura el filter "all" para que la card
+        // sea visible aunque Fátima haya cambiado de tab antes.
+        if (typeof event.data.actionId === "string" && event.data.actionId) {
+          setFilter("all");
+          setHighlightId(event.data.actionId);
+        }
       }
     };
 
@@ -142,6 +154,51 @@ export function BandejaClient({ initialActions }: Props) {
       }
     };
   }, [refetchActions]);
+
+  // Lee ?action=<id> al cargar la página (caso "tap a la notif abrió una
+  // nueva pestaña"). Después limpia el query param para que recargar manualmente
+  // no re-trigee el highlight.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get("action");
+    if (!fromUrl) return;
+
+    setFilter("all");
+    setHighlightId(fromUrl);
+
+    // Limpia el query param sin disparar navegación.
+    params.delete("action");
+    const cleanUrl =
+      window.location.pathname +
+      (params.toString() ? `?${params.toString()}` : "") +
+      window.location.hash;
+    window.history.replaceState(null, "", cleanUrl);
+  }, []);
+
+  // Cuando highlightId cambia (y existe en el listado), scrollear a la card
+  // y limpiar el flag después de 2.5s para que el ring dorado desaparezca solo.
+  useEffect(() => {
+    if (!highlightId) return;
+    if (!actions.some((a) => a.id === highlightId)) return;
+
+    // requestAnimationFrame asegura que el DOM ya pintó el nuevo state.
+    const raf = requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(
+        `[data-action-id="${CSS.escape(highlightId)}"]`
+      );
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+
+    const timeout = window.setTimeout(() => setHighlightId(null), 2500);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timeout);
+    };
+  }, [highlightId, actions]);
 
   const counts = useMemo<Counts>(() => {
     return actions.reduce(
@@ -293,7 +350,7 @@ export function BandejaClient({ initialActions }: Props) {
                   className="animate-fade-slide-in"
                   style={{ animationDelay: `${i * 45}ms` }}
                 >
-                  <ActionCard action={action} />
+                  <ActionCard action={action} highlighted={action.id === highlightId} />
                 </div>
               ))}
             </div>
