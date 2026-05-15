@@ -55,18 +55,29 @@ self.addEventListener("notificationclick", (event) => {
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then((clientList) => {
-        // Si ya hay una pestaña abierta en /bandeja, enfocarla.
+        // Si ya hay una pestaña abierta en /bandeja, enfocarla y avisarle
+        // que refresque su listado. iOS Safari suspende websockets cuando la
+        // PWA está en background, así que Supabase Realtime pierde eventos
+        // mientras tanto y al volver muestra el snapshot viejo (sin la acción
+        // nueva que anunció la notif).
         for (const client of clientList) {
           try {
             const clientUrl = new URL(client.url);
             if (clientUrl.pathname.startsWith("/bandeja") && "focus" in client) {
-              return client.focus();
+              return Promise.resolve(client.focus()).then((focused) => {
+                try {
+                  (focused || client).postMessage({ type: "refresh", source: "notificationclick" });
+                } catch {
+                  // postMessage puede no estar disponible en algunos contextos; ignorar.
+                }
+                return focused;
+              });
             }
           } catch {
             // ignorar URLs malformadas
           }
         }
-        // Si no, abrir una nueva.
+        // Si no, abrir una nueva. El client component hace fetch fresco en mount.
         if (self.clients.openWindow) {
           return self.clients.openWindow(targetUrl);
         }

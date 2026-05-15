@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
   Bell,
@@ -50,15 +50,45 @@ export function BandejaClient({ initialActions }: Props) {
   const [actions, setActions] = useState<PendingActionRow[]>(initialActions);
   const [filter, setFilter] = useState<Filter>("all");
 
+  // Cliente Supabase estable para todo el ciclo de vida del componente.
+  // useRef garantiza que el canal de Realtime y los refetches usen la
+  // misma instancia (evita doble suscripción / fugas en HMR).
+  const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
+  if (supabaseRef.current === null) {
+    supabaseRef.current = createClient();
+  }
+
+  // Refetch completo desde Supabase. Se dispara cuando:
+  // - La pestaña vuelve a estar visible (iOS suspende websockets en background → Realtime pierde eventos).
+  // - El Service Worker postMessagea {type: 'refresh'} tras notificationclick.
+  // - El window dispara 'focus' (cubre desktop cuando vuelves a la ventana).
+  const refetchActions = useCallback(async () => {
+    const supabase = supabaseRef.current;
+    if (!supabase) return;
+    const { data, error } = await supabase
+      .from("pending_actions")
+      .select("*")
+      .in("status", ["pending", "fitune_pending"])
+      .order("created_at", { ascending: false });
+    if (error) {
+      console.warn("[bandeja] refetch error", error.message);
+      return;
+    }
+    setActions((data ?? []) as PendingActionRow[]);
+  }, []);
+
+  // Realtime: INSERT / UPDATE / DELETE de pending_actions.
   useEffect(() => {
-    const supabase = createClient();
+    const supabase = supabaseRef.current!;
     const channel = supabase
       .channel("pending_actions_changes")
       .on("postgres_changes", { event: "*", schema: "public", table: "pending_actions" }, (payload) => {
         if (payload.eventType === "INSERT") {
           const row = payload.new as PendingActionRow;
           if (row.status === "pending" || row.status === "fitune_pending") {
-            setActions((prev) => [row, ...prev]);
+            setActions((prev) =>
+              prev.some((a) => a.id === row.id) ? prev : [row, ...prev]
+            );
           }
         } else if (payload.eventType === "UPDATE") {
           const row = payload.new as PendingActionRow;
@@ -78,6 +108,40 @@ export function BandejaClient({ initialActions }: Props) {
       .subscribe();
     return () => { supabase.removeChannel(channel); };
   }, []);
+
+  // Refresh manual cuando la app vuelve a foreground o llega un postMessage del SW.
+  // Necesario porque iOS Safari suspende websockets en background y Realtime no
+  // reproduce eventos perdidos al reconectar — sin esto, abrir desde la notif push
+  // muestra el estado viejo y la nueva acción no aparece hasta que se cierra y
+  // reabre la app.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refetchActions();
+      }
+    };
+    const onFocus = () => {
+      void refetchActions();
+    };
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === "refresh") {
+        void refetchActions();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onFocus);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", onSwMessage);
+    }
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onFocus);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", onSwMessage);
+      }
+    };
+  }, [refetchActions]);
 
   const counts = useMemo<Counts>(() => {
     return actions.reduce(
