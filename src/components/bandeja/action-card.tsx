@@ -10,6 +10,8 @@ import {
   Check,
   Loader2,
   CircleAlert,
+  RefreshCw,
+  X,
 } from "lucide-react";
 import {
   CLASSES,
@@ -36,16 +38,40 @@ interface Props {
 
 const TYPE_META: Record<
   string,
-  { icon: React.ComponentType<{ className?: string }>; label: string; accent: string }
+  {
+    icon: React.ComponentType<{ className?: string }>;
+    label: string;
+    accent: string;
+    iconBg: string;
+    iconColor: string;
+  }
 > = {
-  cliente: { icon: User, label: "Agregar cliente", accent: "bg-primary" },
-  membresia: { icon: CreditCard, label: "Agregar membresía", accent: "bg-gold" },
-  reserva: { icon: CalendarDays, label: "Reservar clase", accent: "bg-success" },
+  cliente: {
+    icon: User,
+    label: "Agregar cliente",
+    accent: "bg-primary",
+    iconBg: "bg-primary-soft dark:bg-primary-soft",
+    iconColor: "text-primary",
+  },
+  membresia: {
+    icon: CreditCard,
+    label: "Agregar membresía",
+    accent: "bg-gold",
+    iconBg: "bg-gold-soft dark:bg-gold-soft",
+    iconColor: "text-gold",
+  },
+  reserva: {
+    icon: CalendarDays,
+    label: "Reservar clase",
+    accent: "bg-success",
+    iconBg: "bg-success/10",
+    iconColor: "text-success",
+  },
 };
 
 export function ActionCard({ action }: Props) {
-  const Icon = TYPE_META[action.type].icon;
   const meta = TYPE_META[action.type];
+  const Icon = meta.icon;
   const [isPending, startTransition] = useTransition();
   const [done, setDone] = useState<"confirmed" | "discarded" | null>(null);
 
@@ -56,20 +82,15 @@ export function ActionCard({ action }: Props) {
     );
   });
 
-  // Resolver state — solo se usa para membresia/reserva
   const [matches, setMatches] = useState<ClientMatch[] | null>(null);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [loadingMatches, setLoadingMatches] = useState(false);
 
-  // Auto-resolver al montar (solo si es membresía o reserva)
   useEffect(() => {
     if (action.type === "cliente") return;
     const data = action.parsed_data as Record<string, unknown>;
     const name = typeof data.cliente_nombre === "string" ? data.cliente_nombre : "";
-    if (!name.trim()) {
-      setMatches([]);
-      return;
-    }
+    if (!name.trim()) { setMatches([]); return; }
     setLoadingMatches(true);
     resolveClientByName(name).then((m) => {
       setMatches(m);
@@ -82,35 +103,23 @@ export function ActionCard({ action }: Props) {
     setForm((f) => ({ ...f, [field]: value }));
   }
 
-  const selectedClient =
-    matches?.find((m) => m.id === selectedClientId) ?? null;
-
-  // Para reserva: bloqueado si el cliente seleccionado no tiene paquete activo
+  const selectedClient = matches?.find((m) => m.id === selectedClientId) ?? null;
   const reservaBlocked =
     action.type === "reserva" && selectedClient && !selectedClient.paquete_activo;
 
-  // Validación del confirm button
   const canConfirm = (() => {
-    if (action.type === "cliente") {
+    if (action.type === "cliente")
       return Boolean(form.nombre && form.apellido && form.email);
-    }
-    if (action.type === "membresia") {
-      return Boolean(
-        selectedClientId && form.paquete && form.precio && form.metodo_pago
-      );
-    }
-    if (action.type === "reserva") {
-      return Boolean(
-        selectedClientId && form.clase && form.fecha && form.hora && !reservaBlocked
-      );
-    }
+    if (action.type === "membresia")
+      return Boolean(selectedClientId && form.paquete && form.precio && form.metodo_pago);
+    if (action.type === "reserva")
+      return Boolean(selectedClientId && form.clase && form.fecha && form.hora && !reservaBlocked);
     return false;
   })();
 
   async function onConfirm() {
     startTransition(async () => {
       let result: { ok: boolean; error?: string } | undefined;
-
       if (action.type === "cliente") {
         result = await confirmAction(action.id, {
           type: "cliente",
@@ -135,9 +144,8 @@ export function ActionCard({ action }: Props) {
           hora: form.hora ?? "",
         });
       }
-
       if (result?.ok) {
-        toast.success("Confirmado y enviado");
+        toast.success("Confirmado y enviado a FitTune");
         setDone("confirmed");
       } else {
         toast.error(result?.error ?? "Error desconocido");
@@ -157,146 +165,150 @@ export function ActionCard({ action }: Props) {
     });
   }
 
-  // Vista especial para rows en estado fitune_pending — guardó OK en Supabase
-  // pero FitTune falló (sesión expirada, Cloudflare, etc). Mostramos error +
-  // opciones de Reintentar / Marcar como hecho a mano.
   if (action.status === "fitune_pending" && !done) {
     return (
       <RetryCard
         action={action}
         meta={meta}
         Icon={Icon}
-        onDone={(kind) => setDone(kind === "retried" ? "confirmed" : "confirmed")}
+        onDone={() => setDone("confirmed")}
       />
     );
   }
 
   if (done) {
     return (
-      <article className="bg-card border border-border rounded-2xl px-6 py-4 transition-opacity duration-300 opacity-50 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-success/10 text-success grid place-items-center">
-            <Check className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="text-sm font-medium">
-              {done === "confirmed" ? "Acción confirmada" : "Acción descartada"}
-            </div>
-            <div className="text-xs text-muted-foreground">{meta.label}</div>
-          </div>
+      <article className="bg-card border border-border rounded-2xl px-5 py-3.5 flex items-center gap-3 opacity-40 transition-opacity duration-500">
+        <div className={cn(
+          "w-7 h-7 rounded-lg grid place-items-center flex-shrink-0",
+          done === "confirmed" ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"
+        )}>
+          {done === "confirmed" ? <Check className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
+        </div>
+        <div className="text-sm">
+          <span className="font-medium text-foreground">
+            {done === "confirmed" ? "Confirmado" : "Descartado"}
+          </span>
+          <span className="text-muted-foreground"> · {meta.label}</span>
         </div>
       </article>
     );
   }
 
   return (
-    <article className="bg-card border border-border rounded-2xl p-6 relative overflow-hidden hover:shadow-[0_8px_30px_-16px_rgba(17,17,132,0.18)] hover:border-primary-soft transition">
-      <div className={cn("absolute top-0 left-0 w-[3px] h-full", meta.accent)} />
+    <article className="group bg-card border border-border rounded-2xl overflow-hidden relative transition-all duration-200 hover:border-primary/30 hover:shadow-[0_4px_24px_-8px_hsl(var(--primary)/0.15)]">
+      {/* Left accent bar */}
+      <div className={cn("absolute top-0 left-0 w-[3px] h-full rounded-l-2xl", meta.accent)} />
 
-      <div className="flex items-start justify-between gap-4 mb-4">
-        <div className="flex items-center gap-3">
-          <div
-            className={cn(
-              "w-8 h-8 rounded-lg grid place-items-center",
-              action.type === "cliente" && "bg-primary-soft text-primary",
-              action.type === "membresia" && "bg-gold-soft text-gold",
-              action.type === "reserva" && "bg-success/10 text-success"
+      <div className="pl-5 pr-5 pt-5 pb-4">
+        {/* Card header */}
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div className="flex items-center gap-3">
+            <div className={cn("w-8 h-8 rounded-xl grid place-items-center flex-shrink-0", meta.iconBg, meta.iconColor)}>
+              <Icon className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.15em] text-muted-foreground font-medium leading-none">
+                Acción detectada
+              </div>
+              <div className="text-[15px] font-semibold text-foreground mt-0.5 leading-tight">
+                {meta.label}
+              </div>
+            </div>
+          </div>
+          <span className="text-[11px] text-muted-foreground tabular-nums flex-shrink-0 mt-0.5">
+            {relativeTime(action.created_at)}
+          </span>
+        </div>
+
+        {/* Raw message */}
+        <div className="bg-primary-tint dark:bg-primary-tint border-l-[3px] border-primary/40 px-3.5 py-3 rounded-r-xl mb-4">
+          <div className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground font-medium mb-1">
+            Mensaje
+          </div>
+          <div className="font-serif italic text-[14px] sm:text-[15px] text-foreground/80 leading-snug">
+            &ldquo;{action.raw_message}&rdquo;
+          </div>
+        </div>
+
+        {/* Warnings */}
+        {action.warnings && action.warnings.length > 0 && (
+          <div className="flex items-start gap-2.5 bg-gold-soft dark:bg-gold-soft border border-gold/25 rounded-xl p-3 mb-4 text-sm">
+            <AlertCircle className="w-4 h-4 text-gold mt-0.5 flex-shrink-0" />
+            <div className="text-foreground/80 text-[13px] leading-relaxed">
+              {action.warnings.join(" · ")}
+            </div>
+          </div>
+        )}
+
+        {/* Client resolver */}
+        {action.type !== "cliente" && (
+          <ClientResolver
+            loading={loadingMatches}
+            matches={matches}
+            selectedId={selectedClientId}
+            onSelect={setSelectedClientId}
+            rawNameFromMessage={String(
+              (action.parsed_data as Record<string, unknown>).cliente_nombre ?? ""
             )}
-          >
-            <Icon className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground font-medium leading-none">
-              Acción detectada
+          />
+        )}
+
+        {/* Forms */}
+        {action.type === "cliente" && <ClienteForm form={form} update={update} />}
+        {action.type === "membresia" && selectedClient && (
+          <MembresiaForm form={form} update={update} />
+        )}
+        {action.type === "reserva" && selectedClient && (
+          <ReservaForm form={form} update={update} />
+        )}
+
+        {/* Reserva sin paquete */}
+        {reservaBlocked && (
+          <div className="flex items-start gap-2.5 bg-destructive/8 dark:bg-destructive/10 border border-destructive/25 rounded-xl p-3 mt-4 text-sm">
+            <CircleAlert className="w-4 h-4 text-destructive mt-0.5 flex-shrink-0" />
+            <div className="text-foreground/80 text-[13px]">
+              <strong>{selectedClient?.nombre} {selectedClient?.apellido}</strong> no tiene paquete activo.
+              <span className="block text-muted-foreground mt-0.5">Crea una membresía antes de reservar.</span>
             </div>
-            <div className="text-[15px] font-semibold text-foreground mt-1">
-              {meta.label}
-            </div>
           </div>
-        </div>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">{relativeTime(action.created_at)}</span>
-        </div>
+        )}
       </div>
 
-      <div className="bg-primary-tint border-l-2 border-primary-soft px-4 py-3 rounded-r-lg mb-5">
-        <div className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground font-medium mb-1">
-          Mensaje reenviado
-        </div>
-        <div className="font-serif italic text-base text-foreground/80">
-          &ldquo;{action.raw_message}&rdquo;
-        </div>
-      </div>
-
-      {action.warnings && action.warnings.length > 0 && (
-        <div className="flex items-start gap-3 bg-gold-soft border border-gold/30 rounded-lg p-3 mb-4 text-sm">
-          <AlertCircle className="w-4 h-4 text-gold mt-0.5 flex-shrink-0" />
-          <div className="text-foreground/80">{action.warnings.join(" · ")}</div>
-        </div>
-      )}
-
-      {/* Resolver de cliente (membresía + reserva) */}
-      {action.type !== "cliente" && (
-        <ClientResolver
-          loading={loadingMatches}
-          matches={matches}
-          selectedId={selectedClientId}
-          onSelect={setSelectedClientId}
-          rawNameFromMessage={String(
-            (action.parsed_data as Record<string, unknown>).cliente_nombre ?? ""
-          )}
-        />
-      )}
-
-      {/* Form por tipo */}
-      {action.type === "cliente" && <ClienteForm form={form} update={update} />}
-      {action.type === "membresia" && selectedClient && (
-        <MembresiaForm form={form} update={update} />
-      )}
-      {action.type === "reserva" && selectedClient && (
-        <ReservaForm form={form} update={update} />
-      )}
-
-      {/* Bloqueo de reserva sin paquete */}
-      {reservaBlocked && (
-        <div className="flex items-start gap-3 bg-destructive/10 border border-destructive/30 rounded-lg p-3 mt-4 text-sm">
-          <CircleAlert className="w-4 h-4 text-destructive mt-0.5 flex-shrink-0" />
-          <div className="text-foreground/80">
-            <strong>{selectedClient?.nombre} {selectedClient?.apellido} no tiene paquete activo.</strong>
-            <span className="block mt-0.5">
-              Crea una membresía antes de reservar.
-            </span>
-          </div>
-        </div>
-      )}
-
-      <div className="flex items-center justify-between gap-2 pt-4 mt-4 border-t border-border">
-        {/* Status del paquete (reserva) */}
-        {action.type === "reserva" && selectedClient?.paquete_activo && (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <div className="w-1.5 h-1.5 rounded-full bg-success" />
-            <span>
-              Paquete: <strong className="text-foreground/70 font-medium">{selectedClient.paquete_activo}</strong>
+      {/* Footer */}
+      <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-border bg-muted/20 dark:bg-muted/10">
+        {action.type === "reserva" && selectedClient?.paquete_activo ? (
+          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground min-w-0">
+            <div className="w-1.5 h-1.5 rounded-full bg-success flex-shrink-0" />
+            <span className="truncate">
+              <span className="text-foreground/70 font-medium">{selectedClient.paquete_activo}</span>
               {selectedClient.sesiones_restantes != null && (
                 <> · {selectedClient.sesiones_restantes} restantes</>
               )}
             </span>
           </div>
+        ) : (
+          <div />
         )}
-        <div className="flex gap-2 ml-auto">
+
+        <div className="flex items-center gap-2 flex-shrink-0">
           <button
             onClick={onDiscard}
             disabled={isPending}
-            className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition disabled:opacity-50"
+            className="h-8 px-3 text-[13px] text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-all duration-150 disabled:opacity-40"
           >
             Descartar
           </button>
           <button
             onClick={onConfirm}
             disabled={isPending || !canConfirm}
-            className="px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-2"
+            className="h-8 px-4 text-[13px] font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-all duration-150 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
           >
-            <Check className="w-3.5 h-3.5" />
+            {isPending ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Check className="w-3.5 h-3.5" />
+            )}
             {isPending ? "Procesando..." : "Confirmar"}
           </button>
         </div>
@@ -324,21 +336,21 @@ function ClientResolver({
 }) {
   if (loading) {
     return (
-      <div className="flex items-center gap-2 bg-muted/50 rounded-lg p-3 mb-4 text-sm text-muted-foreground">
-        <Loader2 className="w-4 h-4 animate-spin" />
-        Buscando cliente...
+      <div className="flex items-center gap-2.5 bg-muted/50 rounded-xl p-3 mb-4 text-[13px] text-muted-foreground">
+        <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
+        Buscando cliente en FitTune…
       </div>
     );
   }
 
   if (!matches || matches.length === 0) {
     return (
-      <div className="flex items-start gap-3 bg-destructive/10 border border-destructive/30 rounded-lg p-3 mb-4 text-sm">
+      <div className="flex items-start gap-2.5 bg-destructive/8 dark:bg-destructive/10 border border-destructive/25 rounded-xl p-3 mb-4 text-[13px]">
         <CircleAlert className="w-4 h-4 text-destructive mt-0.5 flex-shrink-0" />
         <div className="text-foreground/80">
-          <strong>No se encontró cliente con &ldquo;{rawNameFromMessage}&rdquo;.</strong>
-          <span className="block mt-0.5 text-muted-foreground">
-            Crea el cliente primero (puedes reenviar al bot un mensaje tipo &ldquo;Agrega a {rawNameFromMessage}, correo X&rdquo;) y vuelve a intentar.
+          <strong>No se encontró &ldquo;{rawNameFromMessage}&rdquo;</strong> en FitTune.
+          <span className="block mt-0.5 text-muted-foreground text-[12px]">
+            Crea el cliente primero y vuelve a intentar.
           </span>
         </div>
       </div>
@@ -348,58 +360,53 @@ function ClientResolver({
   if (matches.length === 1) {
     const c = matches[0];
     return (
-      <div className="bg-success/5 border border-success/20 rounded-lg p-3 mb-4 flex items-center gap-3">
+      <div className="flex items-center gap-3 bg-success/6 dark:bg-success/10 border border-success/20 rounded-xl p-3 mb-4">
         <div className="w-7 h-7 rounded-full bg-success/15 text-success grid place-items-center flex-shrink-0">
           <Check className="w-3.5 h-3.5" />
         </div>
-        <div className="text-sm">
-          <div className="font-medium text-foreground">{c.nombre} {c.apellido}</div>
-          <div className="text-xs text-muted-foreground">{c.email}</div>
+        <div className="text-[13px] min-w-0">
+          <div className="font-semibold text-foreground truncate">{c.nombre} {c.apellido}</div>
+          <div className="text-muted-foreground text-[11px] truncate">{c.email}</div>
         </div>
       </div>
     );
   }
 
-  // Múltiples matches → radio
   return (
-    <div className="bg-gold-soft border border-gold/30 rounded-lg p-3 mb-4">
-      <div className="flex items-start gap-2 mb-2">
-        <CircleAlert className="w-4 h-4 text-gold mt-0.5 flex-shrink-0" />
-        <div className="text-sm font-medium text-foreground/85">
-          Hay {matches.length} clientes que coinciden. ¿Cuál es?
+    <div className="bg-gold-soft dark:bg-gold-soft border border-gold/25 rounded-xl p-3 mb-4">
+      <div className="flex items-center gap-2 mb-2.5">
+        <CircleAlert className="w-4 h-4 text-gold flex-shrink-0" />
+        <div className="text-[13px] font-medium text-foreground/85">
+          {matches.length} clientes coinciden — ¿cuál es?
         </div>
       </div>
-      <div className="flex flex-col gap-1.5 mt-2">
+      <div className="flex flex-col gap-1.5">
         {matches.map((c) => (
           <label
             key={c.id}
             className={cn(
-              "flex items-center gap-2.5 p-2.5 bg-card border rounded-lg cursor-pointer transition text-sm",
+              "flex items-center gap-2.5 p-2.5 bg-card border rounded-xl cursor-pointer transition-all duration-150 text-[13px]",
               selectedId === c.id
                 ? "border-primary ring-1 ring-primary/20"
-                : "border-border hover:border-primary/50"
+                : "border-border hover:border-primary/40"
             )}
           >
             <input
               type="radio"
               checked={selectedId === c.id}
               onChange={() => onSelect(c.id)}
-              className="accent-primary"
+              className="accent-primary flex-shrink-0"
             />
-            <div className="flex-1">
-              <div className="font-medium text-foreground">
+            <div className="flex-1 min-w-0">
+              <div className="font-medium text-foreground truncate">
                 {c.nombre} {c.apellido}
               </div>
-              <div className="text-xs text-muted-foreground">
+              <div className="text-[11px] text-muted-foreground truncate">
                 {c.email}
                 {" · "}
                 {c.paquete_activo
-                  ? `Paquete: ${c.paquete_activo}${
-                      c.sesiones_restantes != null
-                        ? ` (${c.sesiones_restantes} restantes)`
-                        : ""
-                    }`
-                  : "Sin paquete activo"}
+                  ? `${c.paquete_activo}${c.sesiones_restantes != null ? ` (${c.sesiones_restantes})` : ""}`
+                  : "Sin paquete"}
               </div>
             </div>
           </label>
@@ -417,11 +424,12 @@ function ClienteForm({
   update: (k: string, v: string) => void;
 }) {
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-2 gap-2.5">
       <Field label="Nombre">
         <input
           value={form.nombre ?? ""}
           onChange={(e) => update("nombre", e.target.value)}
+          placeholder="Ana"
           className="form-input smart-fill"
         />
       </Field>
@@ -429,6 +437,7 @@ function ClienteForm({
         <input
           value={form.apellido ?? ""}
           onChange={(e) => update("apellido", e.target.value)}
+          placeholder="García"
           className="form-input smart-fill"
         />
       </Field>
@@ -437,6 +446,7 @@ function ClienteForm({
           type="email"
           value={form.email ?? ""}
           onChange={(e) => update("email", e.target.value)}
+          placeholder="ana@ejemplo.com"
           className="form-input smart-fill"
         />
       </Field>
@@ -452,7 +462,7 @@ function MembresiaForm({
   update: (k: string, v: string) => void;
 }) {
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-2 gap-2.5">
       <Field label="Paquete">
         <select
           value={form.paquete ?? ""}
@@ -470,8 +480,8 @@ function MembresiaForm({
           type="number"
           value={form.precio ?? ""}
           onChange={(e) => update("precio", e.target.value)}
+          placeholder="0"
           className="form-input"
-          placeholder="$0.00"
         />
       </Field>
       <Field label="Método de pago" full>
@@ -498,7 +508,7 @@ function ReservaForm({
   update: (k: string, v: string) => void;
 }) {
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-2 gap-2.5">
       <Field label="Clase" full>
         <select
           value={form.clase ?? ""}
@@ -541,8 +551,8 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <div className={cn("flex flex-col gap-1.5", full && "col-span-2")}>
-      <label className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground font-medium">
+    <div className={cn("flex flex-col gap-1", full && "col-span-2")}>
+      <label className="text-[10px] uppercase tracking-[0.1em] text-muted-foreground font-semibold">
         {label}
       </label>
       {children}
@@ -554,15 +564,15 @@ function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
   const min = Math.floor(diff / 60000);
   if (min < 1) return "ahora";
-  if (min < 60) return `hace ${min} min`;
+  if (min < 60) return `${min} min`;
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `hace ${hr} h`;
+  if (hr < 24) return `${hr} h`;
   const days = Math.floor(hr / 24);
-  return `hace ${days} d`;
+  return `${days} d`;
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// RetryCard — para rows en estado fitune_pending
+// RetryCard
 // ──────────────────────────────────────────────────────────────────────────
 
 function RetryCard({
@@ -572,9 +582,15 @@ function RetryCard({
   onDone,
 }: {
   action: PendingActionRow;
-  meta: { icon: React.ComponentType<{ className?: string }>; label: string; accent: string };
+  meta: {
+    icon: React.ComponentType<{ className?: string }>;
+    label: string;
+    accent: string;
+    iconBg: string;
+    iconColor: string;
+  };
   Icon: React.ComponentType<{ className?: string }>;
-  onDone: (kind: "retried" | "manual") => void;
+  onDone: () => void;
 }) {
   const [isPending, startTransition] = useTransition();
 
@@ -583,7 +599,7 @@ function RetryCard({
       const result = await retryFitune(action.id);
       if (result.ok) {
         toast.success("FitTune procesó la acción");
-        onDone("retried");
+        onDone();
       } else {
         toast.error(result.error ?? "Reintento falló");
       }
@@ -594,8 +610,8 @@ function RetryCard({
     startTransition(async () => {
       const result = await markDoneManually(action.id);
       if (result.ok) {
-        toast("Marcado como hecho a mano");
-        onDone("manual");
+        toast("Marcado como hecho manualmente");
+        onDone();
       } else {
         toast.error(result.error ?? "Error");
       }
@@ -603,75 +619,77 @@ function RetryCard({
   }
 
   return (
-    <article className="bg-card border border-destructive/40 rounded-2xl p-6 relative overflow-hidden">
-      <div className={cn("absolute top-0 left-0 w-[3px] h-full", meta.accent)} />
+    <article className="bg-card border border-destructive/30 rounded-2xl overflow-hidden relative transition-all duration-200">
+      <div className={cn("absolute top-0 left-0 w-[3px] h-full rounded-l-2xl", meta.accent)} />
 
-      <div className="flex items-start justify-between gap-4 mb-4">
-        <div className="flex items-center gap-3">
-          <div
-            className={cn(
-              "w-8 h-8 rounded-lg grid place-items-center",
-              action.type === "cliente" && "bg-primary-soft text-primary",
-              action.type === "membresia" && "bg-gold-soft text-gold",
-              action.type === "reserva" && "bg-success/10 text-success"
-            )}
-          >
-            <Icon className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="text-[10px] uppercase tracking-[0.14em] text-destructive font-medium leading-none">
-              Pendiente en FitTune
+      <div className="pl-5 pr-5 pt-5 pb-4">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div className="flex items-center gap-3">
+            <div className={cn("w-8 h-8 rounded-xl grid place-items-center flex-shrink-0", meta.iconBg, meta.iconColor)}>
+              <Icon className="w-4 h-4" />
             </div>
-            <div className="text-[15px] font-semibold text-foreground mt-1">
-              {meta.label}
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.15em] text-destructive font-semibold leading-none">
+                Pendiente en FitTune
+              </div>
+              <div className="text-[15px] font-semibold text-foreground mt-0.5">
+                {meta.label}
+              </div>
             </div>
           </div>
-        </div>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">{relativeTime(action.created_at)}</span>
-        </div>
-      </div>
-
-      <div className="bg-primary-tint border-l-2 border-primary-soft px-4 py-3 rounded-r-lg mb-4">
-        <div className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground font-medium mb-1">
-          Mensaje original
-        </div>
-        <div className="font-serif italic text-base text-foreground/80">
-          &ldquo;{action.raw_message}&rdquo;
-        </div>
-      </div>
-
-      <div className="flex items-start gap-3 bg-destructive/10 border border-destructive/30 rounded-lg p-3 mb-4 text-sm">
-        <CircleAlert className="w-4 h-4 text-destructive mt-0.5 flex-shrink-0" />
-        <div className="text-foreground/85">
-          <strong>FitTune no procesó esto.</strong>
-          <span className="block mt-0.5 text-foreground/70">
-            La parte local (Supabase) sí quedó guardada. Solo falta sincronizar con FitTune.
+          <span className="text-[11px] text-muted-foreground flex-shrink-0 mt-0.5">
+            {relativeTime(action.created_at)}
           </span>
-          {action.fitune_error && (
-            <span className="block mt-1.5 text-xs text-muted-foreground font-mono break-all">
-              {action.fitune_error}
+        </div>
+
+        {/* Raw message */}
+        <div className="bg-primary-tint dark:bg-primary-tint border-l-[3px] border-primary/40 px-3.5 py-3 rounded-r-xl mb-4">
+          <div className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground font-medium mb-1">
+            Mensaje original
+          </div>
+          <div className="font-serif italic text-[14px] sm:text-[15px] text-foreground/80 leading-snug">
+            &ldquo;{action.raw_message}&rdquo;
+          </div>
+        </div>
+
+        {/* Error info */}
+        <div className="flex items-start gap-2.5 bg-destructive/8 dark:bg-destructive/10 border border-destructive/25 rounded-xl p-3 text-[13px]">
+          <CircleAlert className="w-4 h-4 text-destructive mt-0.5 flex-shrink-0" />
+          <div className="text-foreground/85">
+            <strong>FitTune no procesó esto.</strong>
+            <span className="block mt-0.5 text-foreground/60 text-[12px]">
+              Lo local (Supabase) sí quedó guardado — solo falta sincronizar con FitTune.
             </span>
-          )}
+            {action.fitune_error && (
+              <span className="block mt-2 text-[11px] text-muted-foreground font-mono break-all bg-muted/50 rounded-lg px-2 py-1.5">
+                {action.fitune_error}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="flex items-center justify-end gap-2 pt-4 border-t border-border">
+      {/* Footer */}
+      <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-border bg-muted/20 dark:bg-muted/10">
         <button
           onClick={onManual}
           disabled={isPending}
-          className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition disabled:opacity-50"
-          title="Si ya hiciste la acción manualmente en FitTune"
+          className="h-8 px-3 text-[13px] text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-all duration-150 disabled:opacity-40"
         >
-          Marcar como hecho a mano
+          Hecho a mano
         </button>
         <button
           onClick={onRetry}
           disabled={isPending}
-          className="px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-2"
+          className="h-8 px-4 text-[13px] font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-all duration-150 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
         >
-          <Check className="w-3.5 h-3.5" />
-          {isPending ? "Reintentando..." : "Reintentar en FitTune"}
+          {isPending ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <RefreshCw className="w-3.5 h-3.5" />
+          )}
+          {isPending ? "Reintentando..." : "Reintentar"}
         </button>
       </div>
     </article>
