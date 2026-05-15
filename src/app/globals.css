@@ -89,9 +89,8 @@
   * { @apply border-border; }
   body {
     @apply bg-background text-foreground antialiased;
-    font-feature-settings: "rlig" 1, "calt" 1, "ss01" 1;
+    font-feature-settings: "rlig" 1, "calt" 1;
   }
-  .font-serif { font-feature-settings: "liga" 1; }
 }
 
 /* Highlight fill on active inputs */
@@ -105,9 +104,9 @@
 
 @layer components {
   .form-input {
-    @apply w-full px-3 py-2.5 border border-input rounded-lg bg-card text-foreground transition-all
-           focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-sm
-           placeholder:text-muted-foreground/60;
+    @apply w-full px-3 py-2.5 border border-input rounded-xl bg-card text-foreground transition-all
+           focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-[13px]
+           placeholder:text-muted-foreground/50 font-medium;
   }
   .form-input:focus {
     box-shadow: 0 0 0 3px hsl(var(--primary) / 0.08);
