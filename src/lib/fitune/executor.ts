@@ -329,29 +329,56 @@ export async function asignarMembresia(
     const labelPaquete = PAQUETE_LABEL[payload.paquete];
     console.log("[fitune:asignarMembresia] Buscando card del paquete:", labelPaquete);
 
-    // Scope al modal "Agregar al carrito" — descarta cualquier instancia del
-    // labelPaquete que aparezca en el sidebar (catálogo global de membresías),
-    // en el historial del cliente, o en el panel derecho "Nueva venta" (carrito
-    // actual). Sin este scope, una venta previa de "1 SESION" en el historial
-    // del cliente podría confundir al matcher.
-    const modal = page
-      .locator("div, section, dialog, [role='dialog']")
-      .filter({ has: page.getByText("Agregar al carrito", { exact: false }) })
-      .last(); // .last() = el contenedor más específico del modal
-    await modal.waitFor({ state: "visible", timeout: 15_000 });
+    // DIAG previo: capturar qué textos hay en pantalla AHORA mismo (antes de
+    // intentar matchear). Si "1 SESION" no aparece en este snapshot, sabemos
+    // que el modal aún no terminó de renderizar O que FitTune usa otro texto.
+    //
+    // NOTA (2026-05-15): intenté scope al modal con `getByText("Agregar al
+    // carrito")` pero rompió: ese texto no aparece como esperaba en el DOM.
+    // Volvimos a búsqueda global; la sanity check sigue protegiendo del bug
+    // de BDAY porque verifica que el card seleccionado realmente contenga
+    // el labelPaquete en su texto.
+    const diagPreClick = await page.evaluate(() => {
+      const headings = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, strong, b"))
+        .map((el) => (el as HTMLElement).innerText?.trim().slice(0, 120))
+        .filter((t) => t && t.length > 0);
+      const conCredito = Array.from(document.querySelectorAll("*"))
+        .filter((el) => {
+          const txt = (el as HTMLElement).innerText?.trim() ?? "";
+          return txt.length > 0 && txt.length < 200 && /Una-vez|crédito/i.test(txt);
+        })
+        .slice(0, 15)
+        .map((el) => ({
+          tag: el.tagName.toLowerCase(),
+          text: (el as HTMLElement).innerText?.trim().slice(0, 120),
+        }));
+      return {
+        url: location.href,
+        headings: headings.slice(0, 30),
+        conCredito,
+      };
+    });
+    console.log(
+      "[fitune:asignarMembresia:diag] Headings visibles:",
+      JSON.stringify(diagPreClick.headings)
+    );
+    console.log(
+      "[fitune:asignarMembresia:diag] Elementos con Una-vez/crédito:",
+      JSON.stringify(diagPreClick.conCredito)
+    );
 
-    // Confirmar primero que el heading exacto existe DENTRO del modal (si no,
-    // fail fast con mensaje claro — probablemente FitTune renombró el paquete).
-    const headingPaquete = modal.getByText(labelPaquete, { exact: true }).first();
+    // Confirmar que el heading exacto existe en algún lado de la página
+    // (fail fast con mensaje claro si FitTune renombró el paquete).
+    const headingPaquete = page.getByText(labelPaquete, { exact: true }).first();
     await headingPaquete.waitFor({ state: "visible", timeout: 15_000 });
 
-    // Encontrar el contenedor del paquete DENTRO del modal: filtra por elementos
-    // que contienen el heading exacto Y el texto "Una-vez" / "crédito" (info de
-    // precio). Eso descarta secciones gigantes que contienen todos los paquetes
-    // y aísla SOLO el contenedor del paquete que queremos.
-    const candidatosCard = modal
+    // Encontrar el contenedor del paquete: filtra por elementos que contienen
+    // el heading exacto Y el texto "Una-vez" / "crédito" (info de precio).
+    // Eso descarta secciones gigantes que contienen todos los paquetes y aísla
+    // SOLO el contenedor del paquete que queremos.
+    const candidatosCard = page
       .locator("div, section, article, a, button, li")
-      .filter({ has: modal.getByText(labelPaquete, { exact: true }) })
+      .filter({ has: page.getByText(labelPaquete, { exact: true }) })
       .filter({ hasText: /Una-vez|crédito/ });
 
     const numCandidatos = await candidatosCard.count();
