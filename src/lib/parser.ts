@@ -1,5 +1,12 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { CLASSES, PACKAGES, PAYMENT_METHODS, type Channel } from "./catalog";
+import {
+  CLASSES,
+  PACKAGES,
+  PAYMENT_METHODS,
+  inferClassByWeekday,
+  weekdayLabel,
+  type Channel,
+} from "./catalog";
 import type { ParsedAction, ParseResult } from "./types";
 
 const genAI = new GoogleGenerativeAI(process.env.GOOGLE_AI_API_KEY!);
@@ -175,6 +182,47 @@ async function generateWithRetry(userPrompt: string): Promise<string> {
   throw lastErr;
 }
 
+/**
+ * Si la reserva no trae clase explícita (Gemini no la extrajo y el usuario
+ * tampoco escribió algo que cayera en `clase_raw`), poblar `clase` con la
+ * que corresponde al día de la semana de `fecha` según WEEKLY_SCHEDULE.
+ *
+ * Casos:
+ * - clase ya viene: respeta y no toca nada.
+ * - clase_raw viene (usuario mencionó algo fuera de catálogo): respeta el
+ *   intent del usuario, NO override.
+ * - fecha cae en domingo: no hay clases — deja clase=null y agrega warning.
+ * - fecha ausente: no se puede inferir.
+ */
+function applyDefaultClassByWeekday(parsed: ParsedAction): void {
+  if (parsed.type !== "reserva") return;
+  const data = parsed.data as Record<string, unknown>;
+
+  const claseExisting = typeof data.clase === "string" ? data.clase.trim() : "";
+  const claseRaw = typeof data.clase_raw === "string" ? data.clase_raw.trim() : "";
+  const fecha = typeof data.fecha === "string" ? data.fecha.trim() : "";
+
+  if (claseExisting || claseRaw || !fecha) return;
+
+  const inferred = inferClassByWeekday(fecha);
+  if (inferred) {
+    data.clase = inferred;
+    const day = weekdayLabel(fecha);
+    parsed.warnings = [
+      ...(parsed.warnings ?? []),
+      `Clase auto-seleccionada por día${day ? ` (${day} → ${inferred})` : ""}`,
+    ];
+  } else {
+    const day = weekdayLabel(fecha);
+    if (day === "domingo") {
+      parsed.warnings = [
+        ...(parsed.warnings ?? []),
+        "No hay clases los domingos — revisa la fecha",
+      ];
+    }
+  }
+}
+
 export async function parseMessage(
   rawMessage: string,
   channel: Channel,
@@ -206,6 +254,15 @@ ${rawMessage}
         data: obj.data,
         warnings: Array.isArray(obj.warnings) ? obj.warnings : [],
       } as ParsedAction;
+
+      // Post-procesamiento de reservas: si Gemini no extrajo clase y el
+      // usuario tampoco mencionó una clase fuera de catálogo (clase_raw),
+      // inferir por día de la semana usando el horario fijo de Force.
+      // Esto cubre el caso común "reserva a María mañana 7am" — el día solo
+      // tiene una clase, no hace falta repetir su nombre.
+      if (parsed.type === "reserva") {
+        applyDefaultClassByWeekday(parsed);
+      }
     }
   } catch (err) {
     console.error("Parser JSON error:", err, "raw:", rawText);
