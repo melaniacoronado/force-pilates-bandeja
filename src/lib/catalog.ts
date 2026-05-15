@@ -25,8 +25,32 @@ export const CLASSES = [
 ] as const;
 export type ClassType = (typeof CLASSES)[number];
 
-export const PAYMENT_METHODS = ["Transferencia", "Efectivo"] as const;
-export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+/**
+ * TODOS los métodos de pago válidos en la BD (debe coincidir con el enum
+ * `payment_method` en Supabase). Úsalo solo para tipar — no para listas en UI.
+ */
+export const ALL_PAYMENT_METHODS = [
+  "Transferencia",
+  "Efectivo",
+  "Tarjeta",
+] as const;
+export type PaymentMethod = (typeof ALL_PAYMENT_METHODS)[number];
+
+/**
+ * Métodos de pago expuestos a Fátima en /bandeja y al parser de IA.
+ * "Tarjeta" se omite a propósito: solo se usa para inserts manuales
+ * (back-office), nunca se selecciona desde la bandeja.
+ */
+export const PAYMENT_METHODS = [
+  "Transferencia",
+  "Efectivo",
+] as const satisfies readonly PaymentMethod[];
+
+/**
+ * Subset estrecho: lo que la UI y el parser realmente manejan.
+ * Tipa formularios, payloads del bandeja y el executor de FitTune.
+ */
+export type UiPaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const CHANNELS = ["whatsapp", "instagram"] as const;
 export type Channel = (typeof CHANNELS)[number];

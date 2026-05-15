@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
 import { sesionesFromPaquete } from "@/lib/sesiones";
-import type { Package, PaymentMethod, ClassType } from "@/lib/catalog";
+import type { Package, UiPaymentMethod, ClassType } from "@/lib/catalog";
 // El ejecutor de FitTune se importa dinámicamente para evitar que webpack
 // analice playwright-core en build time (es un binario nativo, no bundleable).
 // Los imports se resuelven en runtime, solo cuando confirmAction los necesita.
@@ -94,7 +94,7 @@ interface ConfirmMembershipPayload {
   cliente_id: string;
   paquete: Package;
   precio: number;
-  metodo_pago: PaymentMethod;
+  metodo_pago: UiPaymentMethod;
 }
 
 interface ConfirmReservationPayload {

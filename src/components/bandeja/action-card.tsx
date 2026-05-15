@@ -16,7 +16,7 @@ import {
   PACKAGES,
   PAYMENT_METHODS,
   type Package,
-  type PaymentMethod,
+  type UiPaymentMethod,
   type ClassType,
 } from "@/lib/catalog";
 import type { PendingActionRow } from "@/lib/types";
@@ -124,7 +124,7 @@ export function ActionCard({ action }: Props) {
           cliente_id: selectedClientId,
           paquete: form.paquete as Package,
           precio: parseFloat(form.precio || "0"),
-          metodo_pago: form.metodo_pago as PaymentMethod,
+          metodo_pago: form.metodo_pago as UiPaymentMethod,
         });
       } else if (action.type === "reserva" && selectedClientId) {
         result = await confirmAction(action.id, {

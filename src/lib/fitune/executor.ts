@@ -10,7 +10,7 @@
  *   3. registrarReserva   → /app/calendar → clase → Añadir contacto
  */
 
-import type { Package, PaymentMethod, ClassType } from "@/lib/catalog";
+import type { Package, ClassType, UiPaymentMethod } from "@/lib/catalog";
 import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
 import { ensureFituneSession } from "./auth";
 
@@ -214,7 +214,7 @@ export interface AsignarMembresiaPayload {
   /** Nombre del cliente tal como aparece en FitTune (para buscarlo) */
   cliente_nombre_completo: string;
   paquete: Package;
-  metodo_pago: PaymentMethod;
+  metodo_pago: UiPaymentMethod;
 }
 
 /** Mapeo entre Package (nuestro catálogo) y texto visible en FitTune */
@@ -228,7 +228,7 @@ const PAQUETE_LABEL: Record<Package, string> = {
   Ilimitado: "ILIMITADO",
 };
 
-const METODO_LABEL: Record<PaymentMethod, string> = {
+const METODO_LABEL: Record<UiPaymentMethod, string> = {
   Efectivo: "Efectivo",
   Transferencia: "Transferencia bancaria",
 };

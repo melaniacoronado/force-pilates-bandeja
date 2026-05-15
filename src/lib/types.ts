@@ -3,7 +3,7 @@ import type {
   Channel,
   ClassType,
   Package,
-  PaymentMethod,
+  UiPaymentMethod,
 } from "./catalog";
 
 /**
@@ -28,7 +28,7 @@ export interface ParsedMembership {
     paquete: Package | null;
     paquete_raw: string | null; // si el msg dijo "10 clases" y no matchea
     precio: number | null;
-    metodo_pago: PaymentMethod | null;
+    metodo_pago: UiPaymentMethod | null;
   };
   warnings: string[];
 }

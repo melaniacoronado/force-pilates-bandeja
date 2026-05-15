@@ -17,15 +17,17 @@ Lo que **YA** tiene resiliencia:
   row con `status='error'` para que Fátima no pierda el mensaje.
 - **Web Push:** auto-limpia subscripciones muertas (404/410).
 - **Supabase Realtime:** auto-reconnect built-in del SDK.
+- **✅ Detección + alerta de sesión FitTune expirada** (ver punto 1 — implementado 2026-05-14).
+- **✅ Estado `fitune_pending` + retry desde /bandeja** (corolario del punto 1 — implementado 2026-05-14).
 
 Lo que **NO** tiene resiliencia y se cubre en este documento.
 
 ---
 
-## 1. Detección + alerta de sesión FitTune expirada
+## 1. Detección + alerta de sesión FitTune expirada ✅ IMPLEMENTADO 2026-05-14
 
-**Prioridad:** 🔴 Alta — esto pasa cada 1-2 semanas garantizado.
-**Esfuerzo estimado:** 30 minutos.
+**Prioridad:** ✅ Listo.
+**Esfuerzo real:** ~1.5 horas (más de lo estimado — descubrimos el bug del row marcado como confirmed cuando FitTune falla y lo arreglamos también).
 
 ### Problema
 
@@ -58,11 +60,19 @@ ANTES de que Fátima reporte el problema.
 4. Throttle: no mandar más de 1 alert cada 30 min para no spammear si
    varias confirmaciones fallan en cadena.
 
-### Archivos involucrados
+### Archivos involucrados (entregados)
 
-- `src/lib/fitune/auth.ts` — detección
-- `src/lib/push.ts` — agregar `sendPushToAdmin()` o destinatario explícito
-- `supabase/migrations/{fecha}_admin_push_subscriptions.sql` — flag o tabla nueva
+- `src/lib/fitune/auth.ts` — usa `throwSessionExpired` en lugar de throw directo
+- `src/lib/fitune/session-alert.ts` — nuevo: `notifySessionExpired` + `throwSessionExpired` con throttle de 30 min
+- `src/lib/push.ts` — agregado `sendPushToAdmins()` con filtro `is_admin = true`
+- `supabase/migrations/20260514_admin_alerts.sql` — `is_admin` en push_subscriptions, `last_alert_at` en fitune_sessions
+
+### Bonus también entregado
+
+- `src/app/bandeja/actions.ts` — `confirmAction` ahora marca `fitune_pending` cuando falla FitTune (en vez de confirmed). Nuevas server actions `retryFitune` y `markDoneManually`. Helper `executeFituneFromPayload` para no duplicar lógica.
+- `src/components/bandeja/action-card.tsx` — `RetryCard` rojo con botones Reintentar / Marcar a mano.
+- `src/app/bandeja/page.tsx` y `bandeja-client.tsx` — query y Realtime incluyen `fitune_pending`.
+- `supabase/migrations/20260514_fitune_pending.sql` — `fitune_pending` en enum + `confirm_payload jsonb`.
 
 ---
 
