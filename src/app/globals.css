@@ -4,9 +4,9 @@
 
 @layer base {
   :root {
-    /* Background and surfaces */
-    --background: 48 33% 96%;       /* #f7f6f1 cream */
-    --foreground: 240 50% 8%;       /* #0a0a1f deep ink */
+    /* Surfaces */
+    --background: 48 33% 96%;
+    --foreground: 240 50% 8%;
 
     --card: 0 0% 100%;
     --card-foreground: 240 50% 8%;
@@ -15,19 +15,19 @@
     --popover-foreground: 240 50% 8%;
 
     /* Force brand */
-    --primary: 240 76% 29%;         /* #111184 */
+    --primary: 240 76% 29%;
     --primary-foreground: 0 0% 100%;
-    --primary-soft: 240 50% 93%;    /* #e7e7f4 */
-    --primary-tint: 240 50% 97%;    /* #f4f4fb */
+    --primary-soft: 240 50% 93%;
+    --primary-tint: 240 50% 97%;
 
-    --gold: 36 36% 62%;             /* #c5a572 */
-    --gold-soft: 36 50% 92%;        /* #f5efe2 */
+    --gold: 36 36% 62%;
+    --gold-soft: 36 50% 92%;
 
     --secondary: 240 5% 95%;
     --secondary-foreground: 240 50% 8%;
 
     --muted: 240 5% 95%;
-    --muted-foreground: 240 4% 47%; /* #7c7c8f */
+    --muted-foreground: 240 4% 47%;
 
     --accent: 240 50% 97%;
     --accent-foreground: 240 76% 29%;
@@ -35,14 +35,53 @@
     --destructive: 0 70% 42%;
     --destructive-foreground: 0 0% 100%;
 
-    --success: 152 84% 26%;         /* #0a7a4a */
-    --warning: 31 91% 36%;          /* #b45309 */
+    --success: 152 84% 26%;
+    --warning: 31 91% 36%;
 
     --border: 240 14% 92%;
     --input: 240 14% 92%;
     --ring: 240 76% 29%;
 
-    --radius: 0.625rem;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 232 28% 7%;
+    --foreground: 240 15% 92%;
+
+    --card: 232 24% 11%;
+    --card-foreground: 240 15% 92%;
+
+    --popover: 232 24% 11%;
+    --popover-foreground: 240 15% 92%;
+
+    /* Brand primary stays recognizable, slightly brighter */
+    --primary: 240 76% 62%;
+    --primary-foreground: 0 0% 100%;
+    --primary-soft: 240 35% 18%;
+    --primary-tint: 240 35% 13%;
+
+    --gold: 36 50% 68%;
+    --gold-soft: 36 28% 16%;
+
+    --secondary: 232 22% 15%;
+    --secondary-foreground: 240 15% 88%;
+
+    --muted: 232 20% 15%;
+    --muted-foreground: 240 8% 56%;
+
+    --accent: 240 30% 15%;
+    --accent-foreground: 240 76% 65%;
+
+    --destructive: 0 60% 52%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 152 55% 38%;
+    --warning: 31 85% 52%;
+
+    --border: 240 15% 17%;
+    --input: 240 15% 17%;
+    --ring: 240 76% 62%;
   }
 }
 
@@ -55,14 +94,58 @@
   .font-serif { font-feature-settings: "liga" 1; }
 }
 
-/* Custom utilities */
+/* Highlight fill on active inputs */
 .smart-fill {
   background: linear-gradient(transparent 60%, hsla(36, 36%, 62%, 0.18) 60%);
   font-weight: 500;
 }
+.dark .smart-fill {
+  background: linear-gradient(transparent 60%, hsla(36, 50%, 68%, 0.12) 60%);
+}
 
 @layer components {
   .form-input {
-    @apply w-full px-3 py-2.5 border border-input rounded-lg bg-card text-foreground transition focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-sm;
+    @apply w-full px-3 py-2.5 border border-input rounded-lg bg-card text-foreground transition-all
+           focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-sm
+           placeholder:text-muted-foreground/60;
   }
+  .form-input:focus {
+    box-shadow: 0 0 0 3px hsl(var(--primary) / 0.08);
+  }
+}
+
+/* Card entrance animation */
+@keyframes fade-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes shimmer {
+  from { background-position: 200% center; }
+  to   { background-position: -200% center; }
+}
+
+.animate-fade-slide-in {
+  animation: fade-slide-in 0.35s ease-out both;
+}
+
+.animate-scale-in {
+  animation: scale-in 0.2s ease-out both;
 }
