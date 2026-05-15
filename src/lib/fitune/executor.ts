@@ -312,22 +312,91 @@ export async function asignarMembresia(
     await page.waitForTimeout(1_200); // animación del panel/modal
 
     // Seleccionar la membresía correcta.
-    // Estructura: cada paquete tiene un HEADING ("4 SESIONES") y debajo un CARD
-    // clickeable con texto tipo "Una-vez • $1000 • 4 créditos". El click debe
-    // ser en el card, NO en el heading.
-    // Descubrimiento: 2026-05-13 vía session viewer de Browserbase.
+    // Estructura observada en FitTune: cada paquete está envuelto en su propio
+    // contenedor con HEADING ("1 SESION") y CARD con info ("Una-vez • $250 •
+    // 1 crédito"). El click debe ser en el card, NO en el heading.
+    //
+    // BUG histórico (2026-05-14): la xpath previa
+    //   `ancestor::*[1]/following::*[contains(., "crédito")][1]`
+    // saltaba al SIGUIENTE contenedor (siguiente paquete) en lugar de quedarse
+    // en el del paquete buscado. Resultado: pedir "1 Sesión" terminaba
+    // clickeando "BDAY🎉" — el card inmediatamente posterior en DOM.
+    //
+    // Fix: usar filter chain de Playwright para encontrar el contenedor más
+    // específico que tenga AMBOS el heading exacto Y el texto de precio.
+    // `.last()` selecciona el match más profundo (el más específico) en DOM
+    // order, evitando subir al wrapper de TODO el modal.
     const labelPaquete = PAQUETE_LABEL[payload.paquete];
     console.log("[fitune:asignarMembresia] Buscando card del paquete:", labelPaquete);
 
-    const heading = page.getByText(labelPaquete, { exact: true }).first();
-    await heading.waitFor({ state: "visible", timeout: 15_000 });
+    // Scope al modal "Agregar al carrito" — descarta cualquier instancia del
+    // labelPaquete que aparezca en el sidebar (catálogo global de membresías),
+    // en el historial del cliente, o en el panel derecho "Nueva venta" (carrito
+    // actual). Sin este scope, una venta previa de "1 SESION" en el historial
+    // del cliente podría confundir al matcher.
+    const modal = page
+      .locator("div, section, dialog, [role='dialog']")
+      .filter({ has: page.getByText("Agregar al carrito", { exact: false }) })
+      .last(); // .last() = el contenedor más específico del modal
+    await modal.waitFor({ state: "visible", timeout: 15_000 });
 
-    // El card está justo después del heading en el DOM. Buscamos el siguiente
-    // elemento que contenga "créditos" o "crédito" (info del paquete).
-    const cardPaquete = heading.locator(
-      'xpath=ancestor::*[1]/following::*[contains(., "crédito") or contains(., "Una-vez")][1]'
+    // Confirmar primero que el heading exacto existe DENTRO del modal (si no,
+    // fail fast con mensaje claro — probablemente FitTune renombró el paquete).
+    const headingPaquete = modal.getByText(labelPaquete, { exact: true }).first();
+    await headingPaquete.waitFor({ state: "visible", timeout: 15_000 });
+
+    // Encontrar el contenedor del paquete DENTRO del modal: filtra por elementos
+    // que contienen el heading exacto Y el texto "Una-vez" / "crédito" (info de
+    // precio). Eso descarta secciones gigantes que contienen todos los paquetes
+    // y aísla SOLO el contenedor del paquete que queremos.
+    const candidatosCard = modal
+      .locator("div, section, article, a, button, li")
+      .filter({ has: modal.getByText(labelPaquete, { exact: true }) })
+      .filter({ hasText: /Una-vez|crédito/ });
+
+    const numCandidatos = await candidatosCard.count();
+    console.log(
+      `[fitune:asignarMembresia] Candidatos para "${labelPaquete}": ${numCandidatos}`
     );
+
+    if (numCandidatos === 0) {
+      throw new Error(
+        `No se encontró ningún contenedor con heading "${labelPaquete}" + precio. ¿FitTune cambió el DOM?`
+      );
+    }
+
+    // .last() = el match más profundo (más específico) en DOM order.
+    // Para una jerarquía como <modal><list><card-paquete>...</card-paquete>...</list></modal>
+    // los 3 ancestors matchean, pero <card-paquete> es el que queremos.
+    const cardPaquete = candidatosCard.last();
     await cardPaquete.waitFor({ state: "visible", timeout: 15_000 });
+
+    // DIAG: verificar exactamente qué elemento vamos a clickear — tag, clase,
+    // y texto. Si el bug regresa, este log lo identifica al instante.
+    const cardInfo = await cardPaquete.evaluate((el) => ({
+      tag: el.tagName.toLowerCase(),
+      className: typeof (el as HTMLElement).className === "string"
+        ? (el as HTMLElement).className.slice(0, 120)
+        : null,
+      text: (el as HTMLElement).innerText?.trim().slice(0, 200) ?? null,
+      rect: (() => {
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+      })(),
+    }));
+    console.log(
+      "[fitune:asignarMembresia] Clickeando card →",
+      JSON.stringify(cardInfo)
+    );
+
+    // Sanity check: el texto del card debe incluir el labelPaquete. Si no,
+    // estamos por clickear el paquete equivocado — abortar antes del click.
+    if (!cardInfo.text?.includes(labelPaquete)) {
+      throw new Error(
+        `Card seleccionado NO contiene "${labelPaquete}" en su texto. Texto del card: "${cardInfo.text}". Abortando para no crear venta equivocada.`
+      );
+    }
+
     await cardPaquete.click({ timeout: 10_000 });
     await page.waitForTimeout(1_200);
     console.log("[fitune:asignarMembresia] Card del paquete clickeado. Diag panel derecho:");
