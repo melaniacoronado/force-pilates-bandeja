@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Image from "next/image";
 import { Bell } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { ActionCard } from "@/components/bandeja/action-card";
@@ -96,8 +97,15 @@ export function BandejaClient({ initialActions, initialCounts }: Props) {
       {/* TOP BAR */}
       <header className="flex items-center justify-between pb-6 border-b border-border mb-8">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-primary text-primary-foreground grid place-items-center font-bold text-sm tracking-widest">
-            F
+          <div className="w-10 h-10 rounded-full overflow-hidden bg-black ring-1 ring-border shrink-0">
+            <Image
+              src="/logo_force.png"
+              alt="Force Pilates Studio"
+              width={40}
+              height={40}
+              priority
+              className="w-full h-full object-cover"
+            />
           </div>
           <div>
             <div className="font-serif text-[22px] text-primary leading-none tracking-wide">
