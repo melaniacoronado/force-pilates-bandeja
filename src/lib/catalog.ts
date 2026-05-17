@@ -116,3 +116,102 @@ export function weekdayLabel(isoDate: string): string | null {
   if (Number.isNaN(local.getTime())) return null;
   return WEEKDAY_LABEL[local.getDay()];
 }
+
+/**
+ * Horarios reales de Force por día de la semana (índice = Date.getDay()).
+ * Domingo cerrado.
+ *
+ * Lun–Jue tienen el mismo set. Viernes corre las tardes 1h antes (16:00
+ * en vez de 17:00 base). Sábado solo dos slots de mañana.
+ *
+ * Si cambian horarios, modificar este array — el parser y la UI lo leen
+ * de aquí.
+ */
+const WEEKDAY_HOURS = [
+  "07:15", "08:15", "09:15", "10:15",
+  "17:00", "18:00", "19:00", "20:00",
+] as const;
+const FRIDAY_HOURS = [
+  "07:15", "08:15", "09:15", "10:15",
+  "16:00", "17:00", "18:00", "19:00",
+] as const;
+const SATURDAY_HOURS = ["10:00", "11:00"] as const;
+
+export const WEEKLY_HOURS: readonly (readonly string[] | null)[] = [
+  null,           // Domingo — cerrado
+  WEEKDAY_HOURS,  // Lunes
+  WEEKDAY_HOURS,  // Martes
+  WEEKDAY_HOURS,  // Miércoles
+  WEEKDAY_HOURS,  // Jueves
+  FRIDAY_HOURS,   // Viernes
+  SATURDAY_HOURS, // Sábado
+] as const;
+
+export function getDaySchedule(isoDate: string): readonly string[] | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return null;
+  const [, y, m, d] = match;
+  const local = new Date(Number(y), Number(m) - 1, Number(d));
+  if (Number.isNaN(local.getTime())) return null;
+  return WEEKLY_HOURS[local.getDay()] ?? null;
+}
+
+/**
+ * Toma una hora parsed por Gemini ("HH:mm") y un día (YYYY-MM-DD), y la
+ * "snapea" al horario real de Force.
+ *
+ * Reglas:
+ * 1. Si la hora ya coincide exacto con un slot del día → no toca.
+ * 2. Si la hora del día (HH) coincide con un slot pero los minutos no
+ *    → snap a ese slot (el más cercano por minutos si hay varios).
+ *    Ej: "09:00" en lunes → no hay 09:00 pero sí 09:15 (única con HH=09) → snap.
+ * 3. Si ningún slot comparte la HH → no se puede snapear → flag para warning.
+ *
+ * `snapped` indica si hubo cambio (true) o no (false).
+ * `matched` indica si se logró match (false → la hora no aplica para ese día).
+ */
+export function snapHourToSchedule(
+  isoDate: string,
+  hora: string
+): { resolved: string; snapped: boolean; matched: boolean } {
+  const schedule = getDaySchedule(isoDate);
+  // Si no hay horario (domingo o fecha inválida), no hay nada que snapear.
+  if (!schedule || schedule.length === 0) {
+    return { resolved: hora, snapped: false, matched: true };
+  }
+
+  const horaMatch = /^(\d{1,2}):(\d{2})$/.exec(hora);
+  if (!horaMatch) {
+    return { resolved: hora, snapped: false, matched: true };
+  }
+
+  const inputHH = Number(horaMatch[1]);
+  const inputMM = Number(horaMatch[2]);
+  const normalized = `${String(inputHH).padStart(2, "0")}:${String(inputMM).padStart(2, "0")}`;
+
+  // 1. Match exacto
+  if (schedule.includes(normalized)) {
+    return { resolved: normalized, snapped: false, matched: true };
+  }
+
+  // 2. Match por HH (mismo número de hora, distintos minutos)
+  const sameHour = schedule.filter((s) => Number(s.split(":")[0]) === inputHH);
+  if (sameHour.length === 1) {
+    return { resolved: sameHour[0], snapped: true, matched: true };
+  }
+  if (sameHour.length > 1) {
+    // Más cercano por diferencia absoluta de minutos.
+    const closest = sameHour.reduce<{ hora: string; diff: number }>(
+      (best, s) => {
+        const sm = Number(s.split(":")[1]);
+        const diff = Math.abs(sm - inputMM);
+        return diff < best.diff ? { hora: s, diff } : best;
+      },
+      { hora: sameHour[0], diff: Number.POSITIVE_INFINITY }
+    );
+    return { resolved: closest.hora, snapped: true, matched: true };
+  }
+
+  // 3. Ninguna HH del schedule coincide.
+  return { resolved: hora, snapped: false, matched: false };
+}

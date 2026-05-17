@@ -4,6 +4,7 @@ import {
   PACKAGES,
   PAYMENT_METHODS,
   inferClassByWeekday,
+  snapHourToSchedule,
   weekdayLabel,
   type Channel,
 } from "./catalog";
@@ -223,6 +224,45 @@ function applyDefaultClassByWeekday(parsed: ParsedAction): void {
   }
 }
 
+/**
+ * Snapea la hora de una reserva al horario real de Force.
+ *
+ * Gemini suele convertir "9" → "09:00", pero Force ofrece "09:15", no "09:00".
+ * Acá detectamos ese mismatch y corregimos. Si la hora no aplica al día
+ * (ej: "16:00" en lunes, que solo abre tarde a partir de 17:00), agregamos
+ * un warning para que Fátima lo revise.
+ *
+ * Solo corre para reservas con `hora` y `fecha` válidas.
+ */
+function applyHourSnap(parsed: ParsedAction): void {
+  if (parsed.type !== "reserva") return;
+  const data = parsed.data as Record<string, unknown>;
+  const hora = typeof data.hora === "string" ? data.hora.trim() : "";
+  const fecha = typeof data.fecha === "string" ? data.fecha.trim() : "";
+  if (!hora || !fecha) return;
+
+  const { resolved, snapped, matched } = snapHourToSchedule(fecha, hora);
+
+  if (!matched) {
+    // La HH no existe en el horario del día (probable que Fátima se equivocó
+    // o que la fecha sea otra). Dejamos la hora original y avisamos.
+    const day = weekdayLabel(fecha);
+    parsed.warnings = [
+      ...(parsed.warnings ?? []),
+      `Hora ${hora} no coincide con el horario${day ? ` de ${day}` : ""}`,
+    ];
+    return;
+  }
+
+  if (snapped && resolved !== hora) {
+    data.hora = resolved;
+    parsed.warnings = [
+      ...(parsed.warnings ?? []),
+      `Hora ajustada al horario (${hora} → ${resolved})`,
+    ];
+  }
+}
+
 export async function parseMessage(
   rawMessage: string,
   channel: Channel,
@@ -255,13 +295,12 @@ ${rawMessage}
         warnings: Array.isArray(obj.warnings) ? obj.warnings : [],
       } as ParsedAction;
 
-      // Post-procesamiento de reservas: si Gemini no extrajo clase y el
-      // usuario tampoco mencionó una clase fuera de catálogo (clase_raw),
-      // inferir por día de la semana usando el horario fijo de Force.
-      // Esto cubre el caso común "reserva a María mañana 7am" — el día solo
-      // tiene una clase, no hace falta repetir su nombre.
+      // Post-procesamiento de reservas:
+      //   1. Inferir clase por día de la semana si no vino explícita.
+      //   2. Snapear la hora al horario real de Force ("9" → "09:15").
       if (parsed.type === "reserva") {
         applyDefaultClassByWeekday(parsed);
+        applyHourSnap(parsed);
       }
     }
   } catch (err) {
