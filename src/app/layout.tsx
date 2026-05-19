@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import { Toaster } from "sonner";
 import "./globals.css";
@@ -14,7 +14,6 @@ export const metadata: Metadata = {
   title: "FORCE — Bandeja de acciones",
   description: "Bandeja de reservas y acciones de Force Pilates Studio",
   manifest: "/manifest.webmanifest",
-  themeColor: "#111184",
   appleWebApp: {
     capable: true,
     title: "FORCE",
@@ -24,6 +23,32 @@ export const metadata: Metadata = {
     icon: "/icon-192.png",
     apple: "/icon-192.png",
   },
+};
+
+/**
+ * Viewport — bloqueamos el zoom para evitar dos problemas en iOS Safari:
+ *
+ * 1. Auto-zoom al picar un input. iOS Safari zooma cuando un input tiene
+ *    font-size < 16px (para que el usuario "lea mejor lo que escribe"). Las
+ *    cards de la bandeja usan inputs de 13px y se sentía agresivo en mobile.
+ *    Con `maximumScale: 1` + `userScalable: false`, iOS desactiva ese
+ *    comportamiento de auto-zoom.
+ *
+ * 2. Pinch-zoom accidental durante swipe. Cuando Fátima desliza una card
+ *    rápido, a veces iOS interpreta el gesto como pinch y zoomea la página.
+ *    Mismo flag lo bloquea.
+ *
+ * Trade-off: usuarios con baja visión no pueden hacer pinch-zoom. Para una
+ * PWA de productividad de un solo usuario (Fátima) con texto ya grande, el
+ * trade vale la pena. El browser zoom de desktop (Cmd/Ctrl + +) sigue
+ * funcionando porque solo controla touch.
+ */
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+  themeColor: "#111184",
 };
 
 export default function RootLayout({

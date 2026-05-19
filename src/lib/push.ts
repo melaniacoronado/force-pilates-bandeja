@@ -148,18 +148,25 @@ export function buildPushBody(action: {
   const data = action.parsed_data as Record<string, string | null | undefined>;
 
   if (action.type === "cliente") {
-    const nombre = [data.nombre, data.apellido].filter(Boolean).join(" ");
-    return {
-      title: "Nuevo cliente",
-      body: nombre ? `Alta: ${nombre}` : "Alta de cliente nuevo",
-    };
+    const nombre = [data.nombre, data.apellido].filter(Boolean).join(" ").trim();
+    const email = data.email?.trim();
+    if (nombre && email) {
+      return { title: "🔔 Nuevo cliente", body: `${nombre} — ${email}` };
+    }
+    if (nombre) {
+      return { title: "🔔 Nuevo cliente", body: nombre };
+    }
+    if (email) {
+      return { title: "🔔 Nuevo cliente", body: email };
+    }
+    return { title: "🔔 Nuevo cliente", body: "Alta de cliente nuevo" };
   }
 
   if (action.type === "membresia") {
     const cliente = data.cliente_nombre ?? "Cliente";
     const paquete = data.paquete ?? data.paquete_raw ?? "paquete";
     return {
-      title: "Nueva membresía",
+      title: "🔔 Nueva membresía",
       body: `${cliente} — ${paquete}`,
     };
   }
@@ -171,12 +178,12 @@ export function buildPushBody(action: {
     const hora = data.hora ?? "";
     const when = [fecha, hora].filter(Boolean).join(" ");
     return {
-      title: "Nueva reserva",
+      title: "🔔 Nueva reserva",
       body: when ? `${cliente} — ${clase} ${when}` : `${cliente} — ${clase}`,
     };
   }
 
-  return { title: "Nueva acción pendiente", body: "Abre la bandeja" };
+  return { title: "🔔 Nueva acción pendiente", body: "Abre la bandeja" };
 }
 
 /**
@@ -190,6 +197,7 @@ export function buildPushBody(action: {
 export function buildSuccessPushBody(args: {
   type: "cliente" | "membresia" | "reserva";
   clienteNombre: string;
+  email?: string;
   paquete?: string;
   clase?: string;
   fecha?: string;
@@ -198,15 +206,16 @@ export function buildSuccessPushBody(args: {
   const cliente = args.clienteNombre.trim() || "Cliente";
 
   if (args.type === "cliente") {
+    const email = args.email?.trim();
     return {
-      title: "✓ Cliente creado",
-      body: `${cliente} agregado a FitTune`,
+      title: "✅ Cliente creado",
+      body: email ? `${cliente} — ${email}` : cliente,
     };
   }
 
   if (args.type === "membresia") {
     return {
-      title: "✓ Membresía asignada",
+      title: "✅ Membresía asignada",
       body: `${cliente} — ${args.paquete ?? "paquete"}`,
     };
   }
@@ -215,10 +224,10 @@ export function buildSuccessPushBody(args: {
     const when = [args.fecha, args.hora].filter(Boolean).join(" ");
     const claseLabel = args.clase ?? "clase";
     return {
-      title: "✓ Reserva registrada",
+      title: "✅ Reserva registrada",
       body: when ? `${cliente} — ${claseLabel} · ${when}` : `${cliente} — ${claseLabel}`,
     };
   }
 
-  return { title: "✓ Acción procesada", body: "El cambio quedó en FitTune" };
+  return { title: "✅ Acción procesada", body: "El cambio quedó en FitTune" };
 }

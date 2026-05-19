@@ -143,6 +143,7 @@ async function notifySuccess(
     const push = buildSuccessPushBody({
       type: payload.type,
       clienteNombre,
+      email: payload.type === "cliente" ? payload.email : undefined,
       paquete: payload.type === "membresia" ? payload.paquete : undefined,
       clase: payload.type === "reserva" ? payload.clase : undefined,
       fecha: payload.type === "reserva" ? payload.fecha : undefined,
