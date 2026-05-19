@@ -202,10 +202,17 @@ export function ActionCard({ action, highlighted = false }: Props) {
     >
       {/* ── Overlay durante operación (post-swipe o tras tap a botón) ── */}
       {busy && (
-        <div className="absolute inset-0 z-10 bg-card/85 backdrop-blur-sm grid place-items-center rounded-2xl">
-          <div className="flex items-center gap-2.5 text-foreground">
-            <Loader2 className="w-4 h-4 animate-spin text-primary" />
-            <span className="text-[13px] font-semibold">
+        <div className="absolute inset-0 z-10 bg-background/70 backdrop-blur-md grid place-items-center rounded-2xl animate-scale-in">
+          <div
+            className={cn(
+              "flex items-center gap-2.5 px-4 py-2.5 rounded-full shadow-lg border",
+              busy === "confirm"
+                ? "bg-primary text-primary-foreground border-primary"
+                : "bg-card text-foreground border-border"
+            )}
+          >
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span className="text-[13px] font-semibold tracking-tight">
               {busy === "confirm" ? "Enviando a FitTune…" : "Descartando…"}
             </span>
           </div>
@@ -534,10 +541,17 @@ function RetryCard({
     >
       {/* ── Overlay durante operación ── */}
       {busy && (
-        <div className="absolute inset-0 z-10 bg-card/85 backdrop-blur-sm grid place-items-center rounded-2xl">
-          <div className="flex items-center gap-2.5 text-foreground">
-            <Loader2 className="w-4 h-4 animate-spin text-primary" />
-            <span className="text-[13px] font-semibold">
+        <div className="absolute inset-0 z-10 bg-background/70 backdrop-blur-md grid place-items-center rounded-2xl animate-scale-in">
+          <div
+            className={cn(
+              "flex items-center gap-2.5 px-4 py-2.5 rounded-full shadow-lg border",
+              busy === "retry"
+                ? "bg-primary text-primary-foreground border-primary"
+                : "bg-card text-foreground border-border"
+            )}
+          >
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span className="text-[13px] font-semibold tracking-tight">
               {busy === "retry" ? "Reintentando en FitTune…" : "Marcando como hecho…"}
             </span>
           </div>

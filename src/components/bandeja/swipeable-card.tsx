@@ -17,7 +17,11 @@ import { cn } from "@/lib/utils";
  *     scrollea normal y este wrapper no toca el gesto. Horizontal → capturamos
  *     pointer y traducimos la card.
  *   - Threshold de commit: 110px. Past threshold + release → onSwipeLeft/Right
- *     se dispara y la card hace fly-off temporal. Below → snap back.
+ *     se dispara inmediatamente y la card hace snap-back a 0. Below → snap back.
+ *   - El loading state lo maneja el padre con un overlay sobre la card (no este
+ *     wrapper) — eso permite que el feedback de "Procesando…" sea idéntico para
+ *     swipe y para tap a botón, y evita que el reveal layer se quede huérfano si
+ *     el server action falla.
  *   - Si `rightDisabled` (ej. !canConfirm), el drag a la derecha aplica
  *     resistencia (0.35x) y el reveal layer se pinta en gris con label de hint.
  *     El callback `onSwipeRight` NO se llama en ese caso aunque pase el threshold.
@@ -55,7 +59,7 @@ interface Props {
 const COMMIT_PX = 110;
 const LOCK_PX = 8;
 const MAX_DRAG = 200;
-const FLY_OFF_MS = 240;
+const SPRING_MS = 220;
 
 export function SwipeableCard({
   children,
@@ -72,7 +76,6 @@ export function SwipeableCard({
   onAnySwipeCommit,
 }: Props) {
   const [dx, setDx] = useState(0);
-  const [committing, setCommitting] = useState<"left" | "right" | null>(null);
   const isDraggingRef = useRef(false);
   const startX = useRef(0);
   const startY = useRef(0);
@@ -89,7 +92,7 @@ export function SwipeableCard({
   }, []);
 
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    if (disabled || committing) return;
+    if (disabled) return;
     // No iniciar drag desde controles interactivos — deja al usuario editar el form.
     const target = e.target as HTMLElement;
     if (target.closest("input, select, textarea, button, label, a, [data-no-swipe]")) {
@@ -152,19 +155,15 @@ export function SwipeableCard({
         return;
       }
       if (onSwipeRight) {
-        setCommitting("right");
         onAnySwipeCommit?.();
-        window.setTimeout(() => {
-          onSwipeRight();
-        }, FLY_OFF_MS);
+        // Disparamos el callback inmediatamente; el padre activa su overlay
+        // de "Procesando…" sobre la card. La card vuelve a dx=0 mientras tanto.
+        onSwipeRight();
       }
     } else if (final <= -COMMIT_PX) {
       if (onSwipeLeft) {
-        setCommitting("left");
         onAnySwipeCommit?.();
-        window.setTimeout(() => {
-          onSwipeLeft();
-        }, FLY_OFF_MS);
+        onSwipeLeft();
       }
     }
   }
@@ -172,35 +171,28 @@ export function SwipeableCard({
   // Progreso normalizado 0..1 para colorear el reveal layer.
   const rightProgress = Math.max(0, Math.min(1, dx / COMMIT_PX));
   const leftProgress = Math.max(0, Math.min(1, -dx / COMMIT_PX));
-  const committedRight = committing === "right";
-  const committedLeft = committing === "left";
 
   // Colores del reveal — saturan al pasar threshold.
   const rightBg =
     rightDisabled
       ? "bg-muted/80"
       : rightTone === "primary"
-      ? rightProgress >= 1 || committedRight
+      ? rightProgress >= 1
         ? "bg-primary"
         : "bg-primary/55"
-      : rightProgress >= 1 || committedRight
+      : rightProgress >= 1
       ? "bg-success"
       : "bg-success/55";
 
   const leftBg =
     leftTone === "muted"
       ? "bg-muted/80"
-      : leftProgress >= 1 || committedLeft
+      : leftProgress >= 1
       ? "bg-destructive"
       : "bg-destructive/55";
 
-  const showRightReveal = dx > 0 || committedRight;
-  const showLeftReveal = dx < 0 || committedLeft;
-
-  const translateX =
-    committedLeft ? -Math.max(MAX_DRAG + 100, 360)
-    : committedRight ? Math.max(MAX_DRAG + 100, 360)
-    : dx;
+  const showRightReveal = dx > 0;
+  const showLeftReveal = dx < 0;
 
   const isDraggingNow = isDraggingRef.current && direction.current === "horizontal";
 
@@ -250,11 +242,10 @@ export function SwipeableCard({
         onPointerCancel={onPointerUp}
         className="relative will-change-transform"
         style={{
-          transform: `translateX(${translateX}px)`,
+          transform: `translateX(${dx}px)`,
           transition: isDraggingNow
             ? "none"
-            : `transform ${FLY_OFF_MS}ms cubic-bezier(0.32, 0.72, 0, 1)`,
-          opacity: committing ? 0 : 1,
+            : `transform ${SPRING_MS}ms cubic-bezier(0.32, 0.72, 0, 1)`,
         }}
       >
         {children}
