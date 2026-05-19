@@ -38,6 +38,7 @@ import {
   type ClientMatch,
 } from "@/app/bandeja/actions";
 import { cn } from "@/lib/utils";
+import { SwipeableCard } from "@/components/bandeja/swipeable-card";
 
 interface Props {
   action: PendingActionRow;
@@ -82,6 +83,9 @@ export function ActionCard({ action, highlighted = false }: Props) {
   const Icon = meta.icon;
   const [isPending, startTransition] = useTransition();
   const [done, setDone] = useState<"confirmed" | "discarded" | null>(null);
+  // Qué operación está corriendo — usado para el overlay "Confirmando…/Descartando…"
+  // que aparece sobre la card mientras la server action procesa.
+  const [busy, setBusy] = useState<"confirm" | "discard" | null>(null);
 
   const [form, setForm] = useState<Record<string, string>>(() => {
     const data = (action.parsed_data ?? {}) as Record<string, unknown>;
@@ -120,6 +124,11 @@ export function ActionCard({ action, highlighted = false }: Props) {
   })();
 
   async function onConfirm() {
+    if (!canConfirm) {
+      toast.error("Faltan datos para confirmar");
+      return;
+    }
+    setBusy("confirm");
     startTransition(async () => {
       let result: { ok: boolean; error?: string } | undefined;
       if (action.type === "cliente") {
@@ -131,14 +140,17 @@ export function ActionCard({ action, highlighted = false }: Props) {
       }
       if (result?.ok) { toast.success("Enviado a FitTune"); setDone("confirmed"); }
       else toast.error(result?.error ?? "Error desconocido");
+      setBusy(null);
     });
   }
 
   async function onDiscard() {
+    setBusy("discard");
     startTransition(async () => {
       const result = await discardAction(action.id);
       if (result.ok) { toast("Descartado"); setDone("discarded"); }
       else toast.error(result.error ?? "Error");
+      setBusy(null);
     });
   }
 
@@ -169,15 +181,37 @@ export function ActionCard({ action, highlighted = false }: Props) {
   }
 
   return (
+    <SwipeableCard
+      onSwipeLeft={onDiscard}
+      onSwipeRight={onConfirm}
+      rightDisabled={!canConfirm}
+      rightDisabledLabel="Completa los datos"
+      onRightDisabledAttempt={() =>
+        toast.error("Faltan datos para confirmar — completa el formulario primero")
+      }
+      disabled={isPending || busy !== null}
+    >
     <article
       data-action-id={action.id}
       className={cn(
-        "bg-card border border-border rounded-2xl overflow-hidden",
+        "relative bg-card border border-border rounded-2xl overflow-hidden",
         "border-t-[3px]", meta.accent,
         "transition-all duration-500 hover:shadow-[0_6px_28px_-8px_hsl(var(--foreground)/0.12)]",
         highlighted && "ring-2 ring-gold ring-offset-2 ring-offset-background shadow-[0_0_24px_-4px_hsl(var(--gold)/0.55)]"
       )}
     >
+      {/* ── Overlay durante operación (post-swipe o tras tap a botón) ── */}
+      {busy && (
+        <div className="absolute inset-0 z-10 bg-card/85 backdrop-blur-sm grid place-items-center rounded-2xl">
+          <div className="flex items-center gap-2.5 text-foreground">
+            <Loader2 className="w-4 h-4 animate-spin text-primary" />
+            <span className="text-[13px] font-semibold">
+              {busy === "confirm" ? "Enviando a FitTune…" : "Descartando…"}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* ── Card header band ──────────────────────────── */}
       <div className={cn("flex items-center gap-2.5 px-4 py-3", meta.headerBg)}>
         <div className={cn("w-7 h-7 rounded-lg grid place-items-center shrink-0", meta.iconBg)}>
@@ -270,6 +304,7 @@ export function ActionCard({ action, highlighted = false }: Props) {
         </div>
       </div>
     </article>
+    </SwipeableCard>
   );
 }
 
@@ -459,30 +494,55 @@ function RetryCard({
   highlighted?: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
+  const [busy, setBusy] = useState<"retry" | "manual" | null>(null);
 
   function onRetry() {
+    setBusy("retry");
     startTransition(async () => {
       const r = await retryFitune(action.id);
       if (r.ok) { toast.success("FitTune procesó la acción"); onDone(); }
       else toast.error(r.error ?? "Reintento falló");
+      setBusy(null);
     });
   }
   function onManual() {
+    setBusy("manual");
     startTransition(async () => {
       const r = await markDoneManually(action.id);
       if (r.ok) { toast("Marcado como hecho manualmente"); onDone(); }
       else toast.error(r.error ?? "Error");
+      setBusy(null);
     });
   }
 
   return (
+    <SwipeableCard
+      onSwipeRight={onRetry}
+      onSwipeLeft={onManual}
+      rightLabel="Reintentar"
+      leftLabel="Hecho a mano"
+      rightTone="primary"
+      leftTone="muted"
+      disabled={isPending || busy !== null}
+    >
     <article
       data-action-id={action.id}
       className={cn(
-        "bg-card border border-destructive/30 border-t-[3px] border-t-destructive rounded-2xl overflow-hidden transition-all duration-500",
+        "relative bg-card border border-destructive/30 border-t-[3px] border-t-destructive rounded-2xl overflow-hidden transition-all duration-500",
         highlighted && "ring-2 ring-gold ring-offset-2 ring-offset-background shadow-[0_0_24px_-4px_hsl(var(--gold)/0.55)]"
       )}
     >
+      {/* ── Overlay durante operación ── */}
+      {busy && (
+        <div className="absolute inset-0 z-10 bg-card/85 backdrop-blur-sm grid place-items-center rounded-2xl">
+          <div className="flex items-center gap-2.5 text-foreground">
+            <Loader2 className="w-4 h-4 animate-spin text-primary" />
+            <span className="text-[13px] font-semibold">
+              {busy === "retry" ? "Reintentando en FitTune…" : "Marcando como hecho…"}
+            </span>
+          </div>
+        </div>
+      )}
       {/* Header */}
       <div className="flex items-center gap-2.5 px-4 py-3 bg-destructive/6 dark:bg-destructive/10">
         <div className="w-7 h-7 rounded-lg bg-destructive/10 grid place-items-center shrink-0">
@@ -534,5 +594,6 @@ function RetryCard({
         </button>
       </div>
     </article>
+    </SwipeableCard>
   );
 }

@@ -15,6 +15,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { ActionCard } from "@/components/bandeja/action-card";
 import { NotificationBanner } from "@/components/bandeja/notification-banner";
+import { SwipeHint } from "@/components/bandeja/swipe-hint";
 import type { PendingActionRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -343,17 +344,20 @@ export function BandejaClient({ initialActions }: Props) {
           {filtered.length === 0 ? (
             <EmptyState hasActions={actions.length > 0} filter={filter} />
           ) : (
-            <div className="flex flex-col gap-3">
-              {filtered.map((action, i) => (
-                <div
-                  key={action.id}
-                  className="animate-fade-slide-in"
-                  style={{ animationDelay: `${i * 45}ms` }}
-                >
-                  <ActionCard action={action} highlighted={action.id === highlightId} />
-                </div>
-              ))}
-            </div>
+            <>
+              <SwipeHint />
+              <div className="flex flex-col gap-3">
+                {filtered.map((action, i) => (
+                  <div
+                    key={action.id}
+                    className="animate-fade-slide-in"
+                    style={{ animationDelay: `${i * 45}ms` }}
+                  >
+                    <ActionCard action={action} highlighted={action.id === highlightId} />
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
       </main>
