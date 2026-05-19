@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
 import { sesionesFromPaquete } from "@/lib/sesiones";
 import type { Package, UiPaymentMethod, ClassType } from "@/lib/catalog";
+import { buildSuccessPushBody, sendPushToFatima } from "@/lib/push";
 // El ejecutor de FitTune se importa dinámicamente para evitar que webpack
 // analice playwright-core en build time (es un binario nativo, no bundleable).
 // Los imports se resuelven en runtime, solo cuando confirmAction los necesita.
@@ -109,6 +110,56 @@ type ConfirmPayload =
   | ConfirmClientPayload
   | ConfirmMembershipPayload
   | ConfirmReservationPayload;
+
+/**
+ * Envía un push de confirmación a Fátima después de que la acción quedó OK
+ * en FitTune. Fire-safe: cualquier error se loguea y no propaga — un push
+ * fallido nunca debe romper el flujo principal de confirmAction/retryFitune.
+ *
+ * Por qué importa: cuando Fátima le da swipe y se sale de la app, el push
+ * llega al iPhone aunque haya cerrado la PWA. Le confirma que "ya pasó" sin
+ * tener que volver a abrir /bandeja para verificar.
+ */
+async function notifySuccess(
+  payload: ConfirmPayload,
+  supabase: ReturnType<typeof createServiceClient>
+): Promise<void> {
+  try {
+    let clienteNombre: string;
+
+    if (payload.type === "cliente") {
+      clienteNombre = `${payload.nombre} ${payload.apellido}`.trim();
+    } else {
+      const { data: clientData } = await supabase
+        .from("clients")
+        .select("nombre, apellido")
+        .eq("id", payload.cliente_id)
+        .maybeSingle();
+      clienteNombre = clientData
+        ? `${clientData.nombre} ${clientData.apellido}`.trim()
+        : "Cliente";
+    }
+
+    const push = buildSuccessPushBody({
+      type: payload.type,
+      clienteNombre,
+      paquete: payload.type === "membresia" ? payload.paquete : undefined,
+      clase: payload.type === "reserva" ? payload.clase : undefined,
+      fecha: payload.type === "reserva" ? payload.fecha : undefined,
+      hora: payload.type === "reserva" ? payload.hora : undefined,
+    });
+
+    await sendPushToFatima({
+      title: push.title,
+      body: push.body,
+    });
+  } catch (err) {
+    console.warn(
+      "[notifySuccess] push de éxito falló (no crítico):",
+      (err as Error).message
+    );
+  }
+}
 
 /**
  * Ejecuta SOLO la parte de FitTune para un payload dado.
@@ -288,6 +339,12 @@ export async function confirmAction(
 
     if (pendingErr) throw pendingErr;
 
+    // Push de confirmación a Fátima — le permite cerrar la app después del
+    // swipe sabiendo que va a llegar la notif cuando FitTune termine.
+    // Awaited a propósito: en Vercel serverless, fire-and-forget puede
+    // morir cuando la función retorna. Es ~500ms-1s extra.
+    await notifySuccess(payload, supabase);
+
     revalidatePath("/bandeja");
     return { ok: true };
   } catch (err) {
@@ -360,6 +417,11 @@ export async function retryFitune(
       fitune_error: null,
     })
     .eq("id", pendingId);
+
+  // Push de confirmación (misma lógica que confirmAction). Útil sobre todo
+  // para retries: Fátima probablemente está ocupada con otra cosa, y el push
+  // le confirma que ya quedó sin tener que volver a abrir la bandeja.
+  await notifySuccess(payload, supabase);
 
   revalidatePath("/bandeja");
   return { ok: true };

@@ -178,3 +178,47 @@ export function buildPushBody(action: {
 
   return { title: "Nueva acción pendiente", body: "Abre la bandeja" };
 }
+
+/**
+ * Construye un body para la notif que confirma que una acción ya quedó
+ * registrada en FitTune. Se dispara desde confirmAction / retryFitune en el
+ * path de éxito, para que Fátima sepa que puede salirse de la app después de
+ * darle swipe — sin tener que quedarse mirando la pantalla esperando.
+ *
+ * Diseñado para ser corto: iOS trunca a ~80 chars dependiendo del modelo.
+ */
+export function buildSuccessPushBody(args: {
+  type: "cliente" | "membresia" | "reserva";
+  clienteNombre: string;
+  paquete?: string;
+  clase?: string;
+  fecha?: string;
+  hora?: string;
+}): { title: string; body: string } {
+  const cliente = args.clienteNombre.trim() || "Cliente";
+
+  if (args.type === "cliente") {
+    return {
+      title: "✓ Cliente creado",
+      body: `${cliente} agregado a FitTune`,
+    };
+  }
+
+  if (args.type === "membresia") {
+    return {
+      title: "✓ Membresía asignada",
+      body: `${cliente} — ${args.paquete ?? "paquete"}`,
+    };
+  }
+
+  if (args.type === "reserva") {
+    const when = [args.fecha, args.hora].filter(Boolean).join(" ");
+    const claseLabel = args.clase ?? "clase";
+    return {
+      title: "✓ Reserva registrada",
+      body: when ? `${cliente} — ${claseLabel} · ${when}` : `${cliente} — ${claseLabel}`,
+    };
+  }
+
+  return { title: "✓ Acción procesada", body: "El cambio quedó en FitTune" };
+}
