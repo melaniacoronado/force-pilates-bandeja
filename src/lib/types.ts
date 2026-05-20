@@ -71,3 +71,43 @@ export interface PendingActionRow {
   fitune_error: string | null;
   confirm_payload: Record<string, unknown> | null;
 }
+
+/**
+ * Row de la vista `clients_with_active_package`:
+ * cliente + (si tiene) su membresía vigente y sesiones restantes.
+ * `paquete_activo === null` significa que el cliente no tiene paquete vigente.
+ * `sesiones_restantes === null` con `paquete_activo === 'Ilimitado'` = sin tope.
+ */
+export interface ClienteListItem {
+  id: string;
+  nombre: string;
+  apellido: string;
+  email: string;
+  fitune_id: string | null;
+  membership_id: string | null;
+  paquete_activo: Package | null;
+  sesiones_restantes: number | null;
+  paquete_vence: string | null; // ISO date
+}
+
+/** Fila completa de `memberships` para historial. */
+export interface MembershipRow {
+  id: string;
+  client_id: string;
+  paquete: Package;
+  precio: number;
+  metodo_pago: string;
+  sesiones_totales: number | null;
+  sesiones_usadas: number;
+  fecha_inicio: string;
+  fecha_fin: string;
+  fitune_id: string | null;
+  created_at: string;
+}
+
+/** Cliente completo + todas las membresías (historial). */
+export interface ClienteDetalle extends ClienteListItem {
+  apellido: string;
+  created_at: string;
+  memberships: MembershipRow[];
+}

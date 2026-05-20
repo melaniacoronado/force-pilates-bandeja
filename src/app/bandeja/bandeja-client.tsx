@@ -4,8 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
   Bell,
-  Moon,
-  Sun,
   Users,
   CreditCard,
   CalendarDays,
@@ -16,6 +14,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ActionCard } from "@/components/bandeja/action-card";
 import { NotificationBanner } from "@/components/bandeja/notification-banner";
 import { SwipeHint } from "@/components/bandeja/swipe-hint";
+import { ThemeToggle } from "@/components/theme-toggle";
 import type { PendingActionRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -416,34 +415,4 @@ function EmptyState({ hasActions, filter }: { hasActions: boolean; filter: Filte
   );
 }
 
-function ThemeToggle() {
-  const [isDark, setIsDark] = useState(false);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-    setIsDark(document.documentElement.classList.contains("dark"));
-  }, []);
-
-  function toggle() {
-    const next = !isDark;
-    setIsDark(next);
-    document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem("theme", next ? "dark" : "light");
-  }
-
-  if (!mounted) return <div className="w-9 h-9" />;
-
-  return (
-    <button
-      onClick={toggle}
-      className="w-9 h-9 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted/60 grid place-items-center transition-all duration-150"
-      title={isDark ? "Modo claro" : "Modo oscuro"}
-    >
-      {isDark
-        ? <Sun className="w-[17px] h-[17px]" />
-        : <Moon className="w-[17px] h-[17px]" />
-      }
-    </button>
-  );
-}
+// ThemeToggle vive en src/components/theme-toggle.tsx (reusado en /clientes).
