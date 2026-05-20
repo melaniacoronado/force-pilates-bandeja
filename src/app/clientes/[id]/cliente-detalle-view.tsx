@@ -14,6 +14,10 @@ import {
   CheckCircle2,
   AlertCircle,
   History,
+  CreditCard,
+  DollarSign,
+  TrendingUp,
+  Wallet,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import type { MembershipRow } from "@/lib/types";
@@ -90,6 +94,77 @@ function membresiaEstaActiva(m: MembershipRow): boolean {
   return m.sesiones_usadas < m.sesiones_totales;
 }
 
+const MONTH_LABELS_ES = [
+  "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+  "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
+];
+
+interface MonthBucket {
+  key: string;       // "YYYY-MM"
+  label: string;     // "May 26"
+  total: number;
+  count: number;
+}
+
+/**
+ * Agrupa pagos del cliente por mes basándose en `fecha_inicio` de cada
+ * membresía. Llena los meses sin pagos con total=0 para que las barras
+ * mantengan continuidad temporal. Retorna en orden cronológico ascendente.
+ *
+ * Por qué `fecha_inicio` y no `created_at`: para Fátima lo relevante es
+ * cuándo arrancó el paquete (cuándo cobró), no cuándo se metió a la BD.
+ */
+function aggregateRevenueByMonth(
+  memberships: MembershipRow[],
+  monthsToShow = 6
+): { buckets: MonthBucket[]; total: number; bestMonth: MonthBucket | null } {
+  if (memberships.length === 0) {
+    return { buckets: [], total: 0, bestMonth: null };
+  }
+
+  const grouped = new Map<string, MonthBucket>();
+  let total = 0;
+
+  for (const m of memberships) {
+    const [y, mo] = m.fecha_inicio.split("-").map(Number);
+    if (!y || !mo) continue;
+    const key = `${y}-${String(mo).padStart(2, "0")}`;
+    const label = `${MONTH_LABELS_ES[mo - 1]} ${String(y).slice(2)}`;
+    const precio = Number(m.precio) || 0;
+    total += precio;
+
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.total += precio;
+      existing.count += 1;
+    } else {
+      grouped.set(key, { key, label, total: precio, count: 1 });
+    }
+  }
+
+  // Llenar últimos N meses (desde hoy hacia atrás) con 0 cuando no hay pagos.
+  const now = new Date();
+  const filled: MonthBucket[] = [];
+  for (let i = monthsToShow - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const y = d.getFullYear();
+    const mo = d.getMonth() + 1;
+    const key = `${y}-${String(mo).padStart(2, "0")}`;
+    const label = `${MONTH_LABELS_ES[mo - 1]} ${String(y).slice(2)}`;
+    const existing = grouped.get(key);
+    filled.push(existing ?? { key, label, total: 0, count: 0 });
+  }
+
+  // El mejor mes lo calculamos sobre TODOS los buckets (no solo los visibles),
+  // así si Fátima tiene un cliente con un pago grande hace 1 año, no lo pierde.
+  const bestMonth = Array.from(grouped.values()).reduce<MonthBucket | null>(
+    (best, b) => (best === null || b.total > best.total ? b : best),
+    null
+  );
+
+  return { buckets: filled, total, bestMonth };
+}
+
 export function ClienteDetalleView({ cliente, memberships, proximasReservas }: Props) {
   const [showHistorial, setShowHistorial] = useState(false);
 
@@ -107,6 +182,14 @@ export function ClienteDetalleView({ cliente, memberships, proximasReservas }: P
   const historial = useMemo(
     () => memberships.filter((m) => m.id !== activa?.id),
     [memberships, activa]
+  );
+
+  // Revenue del cliente — agrupado por mes para la sección de ingresos.
+  // Incluye TODAS las membresías (activa + historial), no solo el historial,
+  // porque Fátima quiere ver cuánto ha pagado en total.
+  const revenue = useMemo(
+    () => aggregateRevenueByMonth(memberships, 6),
+    [memberships]
   );
 
   return (
@@ -207,6 +290,19 @@ export function ClienteDetalleView({ cliente, memberships, proximasReservas }: P
             </div>
           )}
         </section>
+
+        {/* ── INGRESOS MENSUALES ────────────────────────────────── */}
+        {memberships.length > 0 && (
+          <section className="mt-7 animate-fade-slide-in" style={{ animationDelay: "150ms" }}>
+            <SectionLabel>
+              <span className="inline-flex items-center gap-1.5">
+                <Wallet className="w-3.5 h-3.5" />
+                Ingresos del cliente
+              </span>
+            </SectionLabel>
+            <IngresosCard revenue={revenue} />
+          </section>
+        )}
 
         {/* ── HISTORIAL ─────────────────────────────────────────── */}
         {historial.length > 0 && (
@@ -464,30 +560,153 @@ function HistorialCard({ m }: { m: MembershipRow }) {
     usados >= totales;
 
   return (
-    <div className="flex items-center gap-3 p-3 rounded-2xl bg-card border border-border">
-      <div className="shrink-0 w-10 h-10 rounded-xl bg-muted text-muted-foreground grid place-items-center">
-        <History className="w-4 h-4" />
+    <div className="flex flex-col p-3 rounded-2xl bg-card border border-border gap-2.5">
+      {/* Fila 1: icono + paquete + estado */}
+      <div className="flex items-center gap-3">
+        <div className="shrink-0 w-10 h-10 rounded-xl bg-muted text-muted-foreground grid place-items-center">
+          <History className="w-4 h-4" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-[13.5px] font-semibold text-foreground truncate">{m.paquete}</p>
+          <p className="text-[11.5px] text-muted-foreground mt-0.5">
+            {formatDate(m.fecha_inicio)} → {formatDate(m.fecha_fin)}
+            {!isIlimitado && typeof totales === "number" && (
+              <>
+                {" · "}
+                <span className="tabular-nums">{usados}/{totales} usadas</span>
+              </>
+            )}
+          </p>
+        </div>
+        <span className="shrink-0 text-[10.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-muted text-muted-foreground">
+          {consumido ? "Consumido" : vencido ? "Vencido" : "Cerrado"}
+        </span>
       </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-[13.5px] font-semibold text-foreground truncate">{m.paquete}</p>
-        <p className="text-[11.5px] text-muted-foreground mt-0.5">
-          {formatDate(m.fecha_inicio)} → {formatDate(m.fecha_fin)}
-          {!isIlimitado && typeof totales === "number" && (
-            <>
-              {" · "}
-              <span className="tabular-nums">{usados}/{totales} usadas</span>
-            </>
-          )}
-        </p>
+
+      {/* Fila 2: monto + método (separado por divisor sutil) */}
+      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
+        <div className="flex items-center gap-1.5 text-[12px] font-semibold text-foreground tabular-nums">
+          <DollarSign className="w-3.5 h-3.5 text-success" />
+          {formatPrecio(Number(m.precio))}
+        </div>
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-muted/60 text-muted-foreground text-[11px] font-semibold">
+          <CreditCard className="w-3 h-3" />
+          {m.metodo_pago}
+        </span>
       </div>
-      <span className={cn(
-        "shrink-0 text-[10.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md",
-        consumido ? "bg-muted text-muted-foreground" :
-        vencido   ? "bg-muted text-muted-foreground" :
-                    "bg-muted text-muted-foreground"
-      )}>
-        {consumido ? "Consumido" : vencido ? "Vencido" : "Cerrado"}
-      </span>
     </div>
   );
+}
+
+function IngresosCard({
+  revenue,
+}: {
+  revenue: { buckets: MonthBucket[]; total: number; bestMonth: MonthBucket | null };
+}) {
+  const { buckets, total, bestMonth } = revenue;
+
+  // Promedio: solo sobre meses con pago > 0 (sino se "diluye" con ceros vacíos)
+  const monthsWithPayment = buckets.filter((b) => b.total > 0);
+  const promedio =
+    monthsWithPayment.length > 0
+      ? Math.round(monthsWithPayment.reduce((s, b) => s + b.total, 0) / monthsWithPayment.length)
+      : 0;
+
+  // Para escalar las barras, normalizamos contra el bucket visible más alto.
+  // Si todos son cero (cliente sin pagos en los últimos 6 meses pero con
+  // historial antiguo), las barras se ven planas y eso comunica correctamente.
+  const maxBucket = Math.max(...buckets.map((b) => b.total), 1);
+
+  return (
+    <div className="rounded-2xl bg-card border border-border shadow-sm overflow-hidden">
+      {/* ── Resumen arriba ──────────────────────── */}
+      <div className="p-4 sm:p-5">
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground/80 mb-0.5">
+              Total acumulado
+            </p>
+            <p className="text-[28px] sm:text-[32px] font-extrabold tracking-tight text-foreground tabular-nums leading-none">
+              {formatPrecio(total)}
+            </p>
+          </div>
+          {promedio > 0 && (
+            <div className="text-right">
+              <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground/80 mb-0.5">
+                Prom. mensual
+              </p>
+              <p className="text-[15px] font-bold text-foreground tabular-nums leading-none">
+                {formatPrecio(promedio)}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {bestMonth && bestMonth.total > 0 && (
+          <div className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-success">
+            <TrendingUp className="w-3.5 h-3.5" />
+            Mejor mes:{" "}
+            <span className="text-foreground tabular-nums">
+              {bestMonth.label} · {formatPrecio(bestMonth.total)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* ── Barras por mes ─────────────────────── */}
+      <div className="px-3 sm:px-4 pb-4 pt-1">
+        <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground/80 mb-2 px-1">
+          Últimos 6 meses
+        </p>
+        <div className="flex items-end justify-between gap-1 h-24">
+          {buckets.map((b) => {
+            const pct = (b.total / maxBucket) * 100;
+            const hasPayment = b.total > 0;
+            return (
+              <div
+                key={b.key}
+                className="flex-1 flex flex-col items-center justify-end gap-1.5 min-w-0 group"
+                title={hasPayment ? `${b.label}: ${formatPrecio(b.total)} (${b.count} ${b.count === 1 ? "pago" : "pagos"})` : `${b.label}: sin pagos`}
+              >
+                {/* Monto encima de la barra (solo si hay pago) */}
+                <span
+                  className={cn(
+                    "text-[9.5px] font-bold tabular-nums leading-none transition-opacity",
+                    hasPayment ? "text-foreground" : "text-transparent"
+                  )}
+                >
+                  {hasPayment ? formatCurrencyShort(b.total) : "—"}
+                </span>
+
+                {/* Barra */}
+                <div className="w-full max-w-[36px] flex flex-col justify-end h-full">
+                  <div
+                    className={cn(
+                      "w-full rounded-md transition-all duration-500",
+                      hasPayment ? "bg-primary group-hover:bg-primary/90" : "bg-muted"
+                    )}
+                    style={{ height: hasPayment ? `${Math.max(8, pct)}%` : "6px" }}
+                  />
+                </div>
+
+                {/* Label mes */}
+                <span className="text-[10px] font-semibold text-muted-foreground tracking-tight leading-none">
+                  {b.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Formato corto tipo "$2.7k" para no romper las columnas estrechas en móvil. */
+function formatCurrencyShort(n: number): string {
+  if (n >= 1000) {
+    const k = n / 1000;
+    return `$${k % 1 === 0 ? k.toFixed(0) : k.toFixed(1)}k`;
+  }
+  return `$${n}`;
 }
