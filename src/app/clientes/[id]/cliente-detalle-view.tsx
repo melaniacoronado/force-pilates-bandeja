@@ -658,36 +658,42 @@ function IngresosCard({
         <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground/80 mb-2 px-1">
           Últimos 6 meses
         </p>
-        <div className="flex items-end justify-between gap-1 h-24">
+        {/* h-32 = 128px total. Reservamos ~14px label arriba + ~14px label
+            abajo + 8px gaps → ~92px usables para las barras. */}
+        <div className="flex items-end justify-between gap-1.5 h-32">
           {buckets.map((b) => {
             const pct = (b.total / maxBucket) * 100;
             const hasPayment = b.total > 0;
+            // Altura calculada en píxeles para que SÍ se renderice — el %
+            // dependía de un padre con h-full sin altura intrínseca y
+            // colapsaba a 0. Min 10px para que la barra se sienta.
+            const barHeightPx = hasPayment ? Math.max(10, (pct / 100) * 92) : 6;
             return (
               <div
                 key={b.key}
-                className="flex-1 flex flex-col items-center justify-end gap-1.5 min-w-0 group"
+                className="flex-1 flex flex-col items-center justify-end gap-1 min-w-0 group"
                 title={hasPayment ? `${b.label}: ${formatPrecio(b.total)} (${b.count} ${b.count === 1 ? "pago" : "pagos"})` : `${b.label}: sin pagos`}
               >
                 {/* Monto encima de la barra (solo si hay pago) */}
                 <span
                   className={cn(
-                    "text-[9.5px] font-bold tabular-nums leading-none transition-opacity",
+                    "text-[9.5px] font-bold tabular-nums leading-none h-3",
                     hasPayment ? "text-foreground" : "text-transparent"
                   )}
                 >
-                  {hasPayment ? formatCurrencyShort(b.total) : "—"}
+                  {hasPayment ? formatCurrencyShort(b.total) : "·"}
                 </span>
 
-                {/* Barra */}
-                <div className="w-full max-w-[36px] flex flex-col justify-end h-full">
-                  <div
-                    className={cn(
-                      "w-full rounded-md transition-all duration-500",
-                      hasPayment ? "bg-primary group-hover:bg-primary/90" : "bg-muted"
-                    )}
-                    style={{ height: hasPayment ? `${Math.max(8, pct)}%` : "6px" }}
-                  />
-                </div>
+                {/* Barra (altura en px, no %) */}
+                <div
+                  className={cn(
+                    "w-full max-w-[34px] rounded-md transition-all duration-500",
+                    hasPayment
+                      ? "bg-primary group-hover:bg-primary/90"
+                      : "bg-muted"
+                  )}
+                  style={{ height: `${barHeightPx}px` }}
+                />
 
                 {/* Label mes */}
                 <span className="text-[10px] font-semibold text-muted-foreground tracking-tight leading-none">
