@@ -5,6 +5,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { sesionesFromPaquete } from "@/lib/sesiones";
 import type { Package, UiPaymentMethod, ClassType } from "@/lib/catalog";
 import { buildSuccessPushBody, sendPushToFatima } from "@/lib/push";
+import { getMexicoToday } from "@/lib/dates";
 // El ejecutor de FitTune se importa dinámicamente para evitar que webpack
 // analice playwright-core en build time (es un binario nativo, no bundleable).
 // Los imports se resuelven en runtime, solo cuando confirmAction los necesita.
@@ -253,7 +254,9 @@ export async function confirmAction(
     }
 
     if (payload.type === "reserva") {
-      const today = new Date().toISOString().slice(0, 10);
+      // Día calendario en MX, no en UTC — sino rechazamos membresías que
+      // vencen hoy a partir de las 18:00 hora local. Ver src/lib/dates.ts.
+      const today = getMexicoToday();
       const { data: activeMembership } = await supabase
         .from("memberships")
         .select("*")

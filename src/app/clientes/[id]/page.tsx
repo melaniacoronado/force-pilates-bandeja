@@ -1,6 +1,7 @@
 import { unstable_noStore as noStore } from "next/cache";
 import { notFound } from "next/navigation";
 import { createServiceClient } from "@/lib/supabase/server";
+import { getMexicoToday } from "@/lib/dates";
 import { ClienteDetalleView } from "./cliente-detalle-view";
 import type { MembershipRow } from "@/lib/types";
 
@@ -56,7 +57,9 @@ export default async function ClienteDetallePage({ params }: PageProps) {
     .order("confirmed_at", { ascending: false })
     .limit(50);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  // Día calendario en MX (no UTC) — sino el corte de "próximas reservas"
+  // se mueve un día desde las 18:00 hora local. Ver src/lib/dates.ts.
+  const todayIso = getMexicoToday();
   const proximasReservas = (pendingReservas ?? []).filter((row) => {
     const cp = row.confirm_payload as { cliente_id?: string; fecha?: string } | null;
     if (!cp) return false;

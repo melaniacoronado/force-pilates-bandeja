@@ -8,6 +8,7 @@ import {
   weekdayLabel,
   type Channel,
 } from "./catalog";
+import { getMexicoToday } from "./dates";
 import type { ParsedAction, ParseResult } from "./types";
 
 const genAI = new GoogleGenerativeAI(process.env.GOOGLE_AI_API_KEY!);
@@ -266,7 +267,10 @@ function applyHourSnap(parsed: ParsedAction): void {
 export async function parseMessage(
   rawMessage: string,
   channel: Channel,
-  todayISO: string = new Date().toISOString().slice(0, 10)
+  // OJO: usar getMexicoToday() — `toISOString().slice(0,10)` da fecha UTC,
+  // que en Vercel (UTC) rueda al día siguiente desde las 18:00 MX y mueve
+  // "mañana" un día. Ver src/lib/dates.ts.
+  todayISO: string = getMexicoToday()
 ): Promise<ParseResult> {
   const userPrompt = `Fecha actual: ${todayISO}
 Canal: ${channel}
