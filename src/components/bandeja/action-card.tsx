@@ -38,6 +38,7 @@ import {
   retryFitune,
   markDoneManually,
   type ClientMatch,
+  type ConfirmComboPayload,
 } from "@/app/bandeja/actions";
 import { cn } from "@/lib/utils";
 import { SwipeableCard } from "@/components/bandeja/swipeable-card";
@@ -767,24 +768,39 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
   const [done, setDone] = useState<"confirmed" | "discarded" | null>(null);
   const [busy, setBusy] = useState<"confirm" | "discard" | "retry" | null>(null);
 
-  // Hidratamos los 3 sub-forms desde parsed_data (initial) — Fátima puede
-  // editar cualquier campo antes de confirmar.
-  const initial = (action.parsed_data ?? {}) as ComboParsedData;
+  // Fuentes de hidratación, por prioridad:
+  //  1. confirm_payload (lo que Fátima confirmó). Tiene tipos limpios y NO
+  //     trae raws — más confiable cuando la acción ya fue confirmada y
+  //     estamos en estado fitune_pending (retry).
+  //  2. parsed_data (lo que Gemini extrajo). Fallback para acciones nuevas
+  //     que aún no se han confirmado.
+  // Esto evita el bug: si Gemini no extrajo apellido o paquete cae en raw,
+  // el state local de Cliente/Membresía queda vacío al hidratar desde
+  // parsed_data. Como esas secciones están done (`pointer-events-none`),
+  // Fátima no puede arreglarlas → el `canConfirm` bloquea el retry con
+  // "Faltan datos" aunque la sección que importa (reserva) sí esté completa.
+  const parsed = (action.parsed_data ?? {}) as ComboParsedData;
+  const confirmed = (action.confirm_payload ?? null) as ConfirmComboPayload | null;
+  const isCombo = confirmed?.type === "combo";
 
   const [cliente, setCliente] = useState({
-    nombre: initial.cliente?.nombre ?? "",
-    apellido: initial.cliente?.apellido ?? "",
-    email: initial.cliente?.email ?? "",
+    nombre: (isCombo ? confirmed.cliente.nombre : parsed.cliente?.nombre) ?? "",
+    apellido: (isCombo ? confirmed.cliente.apellido : parsed.cliente?.apellido) ?? "",
+    email: (isCombo ? confirmed.cliente.email : parsed.cliente?.email) ?? "",
   });
   const [membresia, setMembresia] = useState({
-    paquete: (initial.membresia?.paquete ?? "") as string,
-    precio: initial.membresia?.precio != null ? String(initial.membresia.precio) : "",
-    metodo_pago: (initial.membresia?.metodo_pago ?? "") as string,
+    paquete: (isCombo ? confirmed.membresia.paquete : (parsed.membresia?.paquete ?? "")) as string,
+    precio: isCombo
+      ? String(confirmed.membresia.precio ?? "")
+      : parsed.membresia?.precio != null
+        ? String(parsed.membresia.precio)
+        : "",
+    metodo_pago: (isCombo ? confirmed.membresia.metodo_pago : (parsed.membresia?.metodo_pago ?? "")) as string,
   });
   const [reserva, setReserva] = useState({
-    clase: (initial.reserva?.clase ?? "") as string,
-    fecha: initial.reserva?.fecha ?? "",
-    hora: initial.reserva?.hora ?? "",
+    clase: (isCombo ? confirmed.reserva.clase : (parsed.reserva?.clase ?? "")) as string,
+    fecha: (isCombo ? confirmed.reserva.fecha : parsed.reserva?.fecha) ?? "",
+    hora: (isCombo ? confirmed.reserva.hora : parsed.reserva?.hora) ?? "",
   });
 
   // Auto-poblar precio cuando cambia el paquete (mismo patrón que MembresiaForm)
@@ -801,20 +817,25 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
     });
   }
 
-  const canConfirm = Boolean(
-    cliente.nombre.trim() &&
-    cliente.apellido.trim() &&
-    cliente.email.trim() &&
-    membresia.paquete &&
-    membresia.precio &&
-    membresia.metodo_pago &&
-    reserva.clase &&
-    reserva.fecha &&
-    reserva.hora
-  );
-
   const progress = action.combo_progress ?? null;
   const isFitunePending = action.status === "fitune_pending";
+
+  // Validez por sección — separamos para poder pedir solo lo que toca según
+  // el flujo (confirm inicial vs retry parcial).
+  const clienteOk = Boolean(cliente.nombre.trim() && cliente.apellido.trim() && cliente.email.trim());
+  const membresiaOk = Boolean(membresia.paquete && membresia.precio && membresia.metodo_pago);
+  const reservaOk = Boolean(reserva.clase && reserva.fecha && reserva.hora);
+
+  // Confirm inicial: los 3 bloques deben estar completos.
+  const canConfirm = clienteOk && membresiaOk && reservaOk;
+
+  // Retry: solo exigimos campos de pasos NO done. Los done ya están en
+  // FitTune; el state local puede estar vacío si parsed_data no traía esos
+  // datos y el step ya está bloqueado para edición.
+  const canRetry =
+    (progress?.cliente.status === "done" || clienteOk) &&
+    (progress?.membresia.status === "done" || membresiaOk) &&
+    (progress?.reserva.status === "done" || reservaOk);
 
   async function onConfirm() {
     if (!canConfirm) {
@@ -863,7 +884,9 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
     // clase u hora después del fallo), el retry debe usar los valores
     // nuevos. Sin esto, el retry reusaba el payload guardado al confirmar
     // y volvía a fallar con los mismos datos viejos.
-    if (!canConfirm) {
+    // Validamos con canRetry, NO canConfirm — los pasos ya done no necesitan
+    // tener su sección llena en el state local (no se re-ejecutan).
+    if (!canRetry) {
       toast.error("Faltan datos para reintentar");
       return;
     }
@@ -918,10 +941,14 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
     <SwipeableCard
       onSwipeLeft={onDiscard}
       onSwipeRight={isFitunePending ? onRetry : onConfirm}
-      rightDisabled={!isFitunePending && !canConfirm}
+      rightDisabled={isFitunePending ? !canRetry : !canConfirm}
       rightDisabledLabel="Completa los datos"
       onRightDisabledAttempt={() =>
-        toast.error("Faltan datos para confirmar — completa los 3 bloques")
+        toast.error(
+          isFitunePending
+            ? "Completa los datos de los pasos pendientes"
+            : "Faltan datos para confirmar — completa los 3 bloques"
+        )
       }
       disabled={isPending || busy !== null}
     >
@@ -1078,8 +1105,8 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
           {isFitunePending ? (
             <button
               onClick={onRetry}
-              disabled={isPending}
-              className="h-8 px-4 text-[13px] font-semibold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-all duration-150 disabled:opacity-35 inline-flex items-center gap-1.5"
+              disabled={isPending || !canRetry}
+              className="h-8 px-4 text-[13px] font-semibold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-all duration-150 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
             >
               {isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
               {isPending ? "Reintentando…" : "Reintentar pasos fallados"}
