@@ -45,14 +45,74 @@ export interface ParsedReservation {
   warnings: string[];
 }
 
-export type ParsedAction = ParsedClient | ParsedMembership | ParsedReservation;
+/**
+ * Combo: las 3 acciones en un solo mensaje. Disparado por mensajes tipo
+ * "Crear cuenta Melania melania@x.com membresía 4 Sesiones transferencia,
+ *  agenda hoy 6 pm". El parser detecta automáticamente cuando el mensaje
+ *  trae email + paquete + fecha/hora.
+ *
+ * Notar que `cliente` NO tiene `cliente_nombre` (se construye con nombre +
+ * apellido) y que `membresia`/`reserva` tampoco — el cliente apenas se está
+ * creando, no se resuelve contra la BD.
+ */
+export interface ParsedCombo {
+  type: "combo";
+  data: {
+    cliente: {
+      nombre: string | null;
+      apellido: string | null;
+      email: string | null;
+    };
+    membresia: {
+      paquete: Package | null;
+      paquete_raw: string | null;
+      precio: number | null;
+      metodo_pago: UiPaymentMethod | null;
+    };
+    reserva: {
+      clase: ClassType | null;
+      clase_raw: string | null;
+      fecha: string | null;
+      hora: string | null;
+    };
+  };
+  warnings: string[];
+}
+
+export type ParsedAction =
+  | ParsedClient
+  | ParsedMembership
+  | ParsedReservation
+  | ParsedCombo;
 
 export interface ParseResult {
-  intent: ActionType | "unknown";
+  intent: ActionType | "combo" | "unknown";
   parsed: ParsedAction | null;
   rawMessage: string;
   channel: Channel;
   rawResponse?: string; // para debug
+}
+
+/**
+ * Estado de cada sub-paso en una acción combo. Se persiste en
+ * pending_actions.combo_progress como JSONB. Permite retry parcial.
+ */
+export type ComboStepStatus = "pending" | "done" | "failed";
+
+export interface ComboProgress {
+  cliente: {
+    status: ComboStepStatus;
+    fitune_id?: string | null;
+    error?: string | null;
+  };
+  membresia: {
+    status: ComboStepStatus;
+    error?: string | null;
+  };
+  reserva: {
+    status: ComboStepStatus;
+    error?: string | null;
+  };
 }
 
 /** Estado guardado en Supabase */
@@ -70,6 +130,8 @@ export interface PendingActionRow {
   fitune_response: Record<string, unknown> | null;
   fitune_error: string | null;
   confirm_payload: Record<string, unknown> | null;
+  /** Solo presente cuando type='combo'. NULL para los otros types. */
+  combo_progress: ComboProgress | null;
 }
 
 /**

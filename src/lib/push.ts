@@ -142,10 +142,30 @@ async function sendPushFiltered(
  * "Tipo + entidad" según preferencia de Mel.
  */
 export function buildPushBody(action: {
-  type: "cliente" | "membresia" | "reserva";
+  type: "cliente" | "membresia" | "reserva" | "combo";
   parsed_data: Record<string, unknown>;
 }): { title: string; body: string } {
   const data = action.parsed_data as Record<string, string | null | undefined>;
+
+  if (action.type === "combo") {
+    // En combo, parsed_data tiene { cliente: {...}, membresia: {...}, reserva: {...} }
+    const root = action.parsed_data as {
+      cliente?: { nombre?: string | null; apellido?: string | null; email?: string | null };
+      membresia?: { paquete?: string | null; paquete_raw?: string | null };
+      reserva?: { fecha?: string | null; hora?: string | null };
+    };
+    const nombreFull = [root.cliente?.nombre, root.cliente?.apellido]
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+    const cliente = nombreFull || "Cliente nuevo";
+    const paquete = root.membresia?.paquete ?? root.membresia?.paquete_raw ?? "paquete";
+    const when = [root.reserva?.fecha, root.reserva?.hora].filter(Boolean).join(" ");
+    return {
+      title: "🔔 Cliente + membresía + reserva",
+      body: when ? `${cliente} — ${paquete} · ${when}` : `${cliente} — ${paquete}`,
+    };
+  }
 
   if (action.type === "cliente") {
     const nombre = [data.nombre, data.apellido].filter(Boolean).join(" ").trim();
@@ -195,15 +215,41 @@ export function buildPushBody(action: {
  * Diseñado para ser corto: iOS trunca a ~80 chars dependiendo del modelo.
  */
 export function buildSuccessPushBody(args: {
-  type: "cliente" | "membresia" | "reserva";
+  type: "cliente" | "membresia" | "reserva" | "combo";
   clienteNombre: string;
   email?: string;
   paquete?: string;
   clase?: string;
   fecha?: string;
   hora?: string;
+  /** Solo para type='combo': qué sub-pasos quedaron OK. */
+  comboDone?: { cliente: boolean; membresia: boolean; reserva: boolean };
 }): { title: string; body: string } {
   const cliente = args.clienteNombre.trim() || "Cliente";
+
+  if (args.type === "combo") {
+    const done = args.comboDone ?? { cliente: true, membresia: true, reserva: true };
+    const all = done.cliente && done.membresia && done.reserva;
+    if (all) {
+      const when = [args.fecha, args.hora].filter(Boolean).join(" ");
+      return {
+        title: "✅ Cliente + membresía + reserva",
+        body: when
+          ? `${cliente} — ${args.paquete ?? "paquete"} · ${when}`
+          : `${cliente} — ${args.paquete ?? "paquete"}`,
+      };
+    }
+    // Algo falló: listar lo que sí quedó.
+    const parts: string[] = [];
+    if (done.cliente) parts.push("cliente");
+    if (done.membresia) parts.push("membresía");
+    if (done.reserva) parts.push("reserva");
+    const okList = parts.length > 0 ? parts.join(" + ") : "nada";
+    return {
+      title: "⚠️ Combo parcial",
+      body: `${cliente} — OK: ${okList}. Revisa la bandeja.`,
+    };
+  }
 
   if (args.type === "cliente") {
     const email = args.email?.trim();

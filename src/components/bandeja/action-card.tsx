@@ -24,11 +24,13 @@ import {
   CLASSES,
   PACKAGES,
   PAYMENT_METHODS,
+  PACKAGE_PRICES,
+  DEFAULT_PRICE_SET,
   type Package,
   type UiPaymentMethod,
   type ClassType,
 } from "@/lib/catalog";
-import type { PendingActionRow } from "@/lib/types";
+import type { ComboProgress, PendingActionRow } from "@/lib/types";
 import {
   confirmAction,
   discardAction,
@@ -76,9 +78,23 @@ const TYPE_META = {
     iconBg: "bg-success/10",
     accent: "border-t-success",
   },
+  combo: {
+    icon: Users,
+    label: "Cliente + membresía + reserva",
+    headerBg: "bg-primary/10 dark:bg-primary/15",
+    headerText: "text-primary",
+    iconBg: "bg-primary/15",
+    accent: "border-t-primary",
+  },
 } as const;
 
 export function ActionCard({ action, highlighted = false }: Props) {
+  // Combo tiene un flow propio (3 sub-formularios + sub-status) — delegamos
+  // a un componente dedicado para no overloadear ActionCard.
+  if (action.type === "combo") {
+    return <ComboCard action={action} highlighted={highlighted} />;
+  }
+
   const meta = TYPE_META[action.type as keyof typeof TYPE_META];
   const Icon = meta.icon;
   const [isPending, startTransition] = useTransition();
@@ -107,7 +123,10 @@ export function ActionCard({ action, highlighted = false }: Props) {
     resolveClientByName(name).then((m) => {
       setMatches(m);
       setLoadingMatches(false);
-      if (m.length === 1) setSelectedClientId(m[0].id);
+      // Auto-seleccionamos el top-1 SIEMPRE — el server ya hace ranking
+      // ponderado (exact > prefix > infix) y Fátima puede cambiarlo desde
+      // el input de búsqueda inline si no es el correcto.
+      if (m.length > 0) setSelectedClientId(m[0].id);
     });
   }, [action]);
 
@@ -328,11 +347,16 @@ function ClientResolver({
   onSelect: (id: string) => void;
   rawNameFromMessage: string;
 }) {
+  // Estado del input "Buscar otro cliente". Cuando vacío → ocultamos el dropdown.
+  // Cuando >=1 char → mostramos lista filtrada en cliente sobre los matches ya
+  // cargados (no re-llamamos al server para no flickear).
+  const [query, setQuery] = useState("");
+
   if (loading) {
     return (
       <div className="flex items-center gap-2.5 bg-muted/40 rounded-xl px-3.5 py-3 text-[12px] text-muted-foreground">
         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-        Buscando cliente en FitTune…
+        Buscando cliente…
       </div>
     );
   }
@@ -364,32 +388,96 @@ function ClientResolver({
     );
   }
 
+  // Multi-match: top-1 visible + búsqueda inline.
+  const selected = matches.find((m) => m.id === selectedId) ?? matches[0];
+
+  // Filtrado en cliente cuando el user tipea — busca infijo case-insensitive
+  // en nombre, apellido o email. Cap a 8 sugerencias.
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? matches.filter((c) => {
+        const blob = `${c.nombre} ${c.apellido} ${c.email}`.toLowerCase();
+        return blob.includes(q);
+      }).slice(0, 8)
+    : [];
+
   return (
     <div className="bg-gold-soft dark:bg-gold-soft border border-gold/20 rounded-xl p-3">
-      <div className="flex items-center gap-2 mb-2.5">
-        <CircleAlert className="w-4 h-4 text-gold shrink-0" />
-        <p className="text-[12px] font-semibold text-foreground">{matches.length} clientes coinciden — ¿cuál es?</p>
+      {/* Encabezado: candidato seleccionado + hint */}
+      <div className="flex items-start gap-3 mb-2.5">
+        <div className="w-7 h-7 rounded-full bg-gold/15 text-gold grid place-items-center shrink-0 mt-0.5">
+          <Check className="w-3.5 h-3.5" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-[13px] font-semibold text-foreground truncate">
+            {selected.nombre} {selected.apellido}
+          </p>
+          <p className="text-[11px] text-muted-foreground truncate">
+            {selected.email}
+            {selected.paquete_activo
+              ? ` · ${selected.paquete_activo}${selected.sesiones_restantes != null ? ` (${selected.sesiones_restantes})` : ""}`
+              : " · Sin paquete"}
+          </p>
+          <p className="text-[10px] text-muted-foreground/80 mt-1">
+            {matches.length} coincidencias con &ldquo;{rawNameFromMessage}&rdquo; — buscá si no es éste
+          </p>
+        </div>
       </div>
-      <div className="flex flex-col gap-1.5">
-        {matches.map((c) => (
-          <label
-            key={c.id}
-            className={cn(
-              "flex items-center gap-2.5 p-2.5 bg-card border rounded-xl cursor-pointer transition-all duration-150",
-              selectedId === c.id ? "border-primary ring-1 ring-primary/20" : "border-border hover:border-primary/40"
-            )}
+
+      {/* Input de búsqueda + lista filtrada inline */}
+      <div className="relative">
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Buscar por apellido o email…"
+          className="form-input w-full text-[12px] pl-8"
+          autoComplete="off"
+        />
+        <User className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground/60 pointer-events-none" />
+        {query && (
+          <button
+            type="button"
+            onClick={() => setQuery("")}
+            className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 grid place-items-center text-muted-foreground hover:text-foreground rounded-full hover:bg-muted/60 transition-all duration-150"
+            aria-label="Limpiar búsqueda"
           >
-            <input type="radio" checked={selectedId === c.id} onChange={() => onSelect(c.id)} className="accent-primary shrink-0" />
-            <div className="flex-1 min-w-0">
-              <p className="text-[13px] font-semibold text-foreground truncate">{c.nombre} {c.apellido}</p>
-              <p className="text-[11px] text-muted-foreground truncate">
-                {c.email} · {c.paquete_activo ? `${c.paquete_activo}${c.sesiones_restantes != null ? ` (${c.sesiones_restantes})` : ""}` : "Sin paquete"}
-              </p>
-            </div>
-            <ChevronRight className={cn("w-4 h-4 shrink-0 transition-opacity", selectedId === c.id ? "text-primary opacity-100" : "opacity-0")} />
-          </label>
-        ))}
+            <X className="w-3 h-3" />
+          </button>
+        )}
       </div>
+
+      {q && (
+        <div className="flex flex-col gap-1.5 mt-2 max-h-[280px] overflow-y-auto">
+          {filtered.length === 0 ? (
+            <p className="text-[12px] text-muted-foreground px-2 py-2">
+              Sin coincidencias con &ldquo;{query}&rdquo;
+            </p>
+          ) : (
+            filtered.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => { onSelect(c.id); setQuery(""); }}
+                className={cn(
+                  "flex items-center gap-2.5 p-2.5 bg-card border rounded-xl text-left transition-all duration-150",
+                  selectedId === c.id
+                    ? "border-primary ring-1 ring-primary/20"
+                    : "border-border hover:border-primary/40"
+                )}
+              >
+                <div className="flex-1 min-w-0">
+                  <p className="text-[13px] font-semibold text-foreground truncate">{c.nombre} {c.apellido}</p>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    {c.email} · {c.paquete_activo ? `${c.paquete_activo}${c.sesiones_restantes != null ? ` (${c.sesiones_restantes})` : ""}` : "Sin paquete"}
+                  </p>
+                </div>
+                <ChevronRight className={cn("w-4 h-4 shrink-0 transition-opacity", selectedId === c.id ? "text-primary opacity-100" : "opacity-0")} />
+              </button>
+            ))
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -415,10 +503,41 @@ function ClienteForm({ form, update }: { form: Record<string, string>; update: (
 }
 
 function MembresiaForm({ form, update }: { form: Record<string, string>; update: (k: string, v: string) => void }) {
+  /**
+   * Cuando Fátima cambia el paquete del select, autopoblar el precio:
+   *  - Si el input de precio está vacío → poner default del paquete nuevo.
+   *  - Si el valor actual coincide con CUALQUIER precio default conocido
+   *    (incluido el del paquete anterior), también lo reemplazamos —
+   *    asumimos que era el default heredado, no un override custom.
+   *  - Si el valor actual NO está en el set de defaults, respetamos (Fátima
+   *    ya editó manualmente, p.ej. cliente con descuento).
+   */
+  function handlePaqueteChange(newPaquete: string) {
+    update("paquete", newPaquete);
+
+    const defaultPrice = PACKAGE_PRICES[newPaquete as Package];
+    if (defaultPrice == null) return; // paquete fuera de catálogo, no tocar precio
+
+    const currentPrecio = (form.precio ?? "").trim();
+    if (currentPrecio === "") {
+      update("precio", String(defaultPrice));
+      return;
+    }
+    const currentNum = parseFloat(currentPrecio);
+    if (!Number.isFinite(currentNum)) {
+      update("precio", String(defaultPrice));
+      return;
+    }
+    if (DEFAULT_PRICE_SET.has(currentNum)) {
+      update("precio", String(defaultPrice));
+    }
+    // else: precio custom — no lo tocamos
+  }
+
   return (
     <div className="grid grid-cols-2 gap-2.5">
       <Field label="Paquete" icon={CreditCard}>
-        <select value={form.paquete ?? ""} onChange={(e) => update("paquete", e.target.value)} className="form-input pl-8">
+        <select value={form.paquete ?? ""} onChange={(e) => handlePaqueteChange(e.target.value)} className="form-input pl-8">
           <option value="">— elige —</option>
           {PACKAGES.map((p) => <option key={p}>{p}</option>)}
         </select>
@@ -609,5 +728,393 @@ function RetryCard({
       </div>
     </article>
     </SwipeableCard>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// COMBO CARD — cliente + membresía + reserva en una sola pasada
+// ════════════════════════════════════════════════════════════════════════════
+
+interface ComboCardProps {
+  action: PendingActionRow;
+  highlighted?: boolean;
+}
+
+/**
+ * Estructura esperada de action.parsed_data cuando type='combo'.
+ * Defensiva: cada sub-objeto puede ser parcial si Gemini no extrajo todo.
+ */
+interface ComboParsedData {
+  cliente?: { nombre?: string | null; apellido?: string | null; email?: string | null };
+  membresia?: {
+    paquete?: string | null;
+    paquete_raw?: string | null;
+    precio?: number | string | null;
+    metodo_pago?: string | null;
+  };
+  reserva?: {
+    clase?: string | null;
+    clase_raw?: string | null;
+    fecha?: string | null;
+    hora?: string | null;
+  };
+}
+
+function ComboCard({ action, highlighted = false }: ComboCardProps) {
+  const meta = TYPE_META.combo;
+  const Icon = meta.icon;
+  const [isPending, startTransition] = useTransition();
+  const [done, setDone] = useState<"confirmed" | "discarded" | null>(null);
+  const [busy, setBusy] = useState<"confirm" | "discard" | "retry" | null>(null);
+
+  // Hidratamos los 3 sub-forms desde parsed_data (initial) — Fátima puede
+  // editar cualquier campo antes de confirmar.
+  const initial = (action.parsed_data ?? {}) as ComboParsedData;
+
+  const [cliente, setCliente] = useState({
+    nombre: initial.cliente?.nombre ?? "",
+    apellido: initial.cliente?.apellido ?? "",
+    email: initial.cliente?.email ?? "",
+  });
+  const [membresia, setMembresia] = useState({
+    paquete: (initial.membresia?.paquete ?? "") as string,
+    precio: initial.membresia?.precio != null ? String(initial.membresia.precio) : "",
+    metodo_pago: (initial.membresia?.metodo_pago ?? "") as string,
+  });
+  const [reserva, setReserva] = useState({
+    clase: (initial.reserva?.clase ?? "") as string,
+    fecha: initial.reserva?.fecha ?? "",
+    hora: initial.reserva?.hora ?? "",
+  });
+
+  // Auto-poblar precio cuando cambia el paquete (mismo patrón que MembresiaForm)
+  function handlePaqueteChange(newPaquete: string) {
+    setMembresia((p) => {
+      const next = { ...p, paquete: newPaquete };
+      const defaultPrice = PACKAGE_PRICES[newPaquete as Package];
+      if (defaultPrice == null) return next;
+      const currentNum = parseFloat((p.precio ?? "").trim());
+      if (!p.precio.trim() || !Number.isFinite(currentNum) || DEFAULT_PRICE_SET.has(currentNum)) {
+        next.precio = String(defaultPrice);
+      }
+      return next;
+    });
+  }
+
+  const canConfirm = Boolean(
+    cliente.nombre.trim() &&
+    cliente.apellido.trim() &&
+    cliente.email.trim() &&
+    membresia.paquete &&
+    membresia.precio &&
+    membresia.metodo_pago &&
+    reserva.clase &&
+    reserva.fecha &&
+    reserva.hora
+  );
+
+  const progress = action.combo_progress ?? null;
+  const isFitunePending = action.status === "fitune_pending";
+
+  async function onConfirm() {
+    if (!canConfirm) {
+      toast.error("Faltan datos en el combo");
+      return;
+    }
+    setBusy("confirm");
+    startTransition(async () => {
+      const result = await confirmAction(action.id, {
+        type: "combo",
+        cliente: {
+          nombre: cliente.nombre.trim(),
+          apellido: cliente.apellido.trim(),
+          email: cliente.email.trim(),
+        },
+        membresia: {
+          paquete: membresia.paquete as Package,
+          precio: parseFloat(membresia.precio || "0"),
+          metodo_pago: membresia.metodo_pago as UiPaymentMethod,
+        },
+        reserva: {
+          clase: reserva.clase as ClassType,
+          fecha: reserva.fecha,
+          hora: reserva.hora,
+        },
+      });
+      if (result?.ok) { toast.success("Combo OK en FitTune"); setDone("confirmed"); }
+      else toast.error(result?.error ?? "Error desconocido");
+      setBusy(null);
+    });
+  }
+
+  async function onDiscard() {
+    setBusy("discard");
+    startTransition(async () => {
+      const r = await discardAction(action.id);
+      if (r.ok) { toast("Descartado"); setDone("discarded"); }
+      else toast.error(r.error ?? "Error");
+      setBusy(null);
+    });
+  }
+
+  async function onRetry() {
+    setBusy("retry");
+    startTransition(async () => {
+      const r = await retryFitune(action.id);
+      if (r.ok) { toast.success("Combo completado"); setDone("confirmed"); }
+      else toast.error(r.error ?? "Retry falló");
+      setBusy(null);
+    });
+  }
+
+  if (done) {
+    return (
+      <div
+        data-action-id={action.id}
+        className={cn(
+          "flex items-center gap-3 bg-card border border-border rounded-2xl px-4 py-3 opacity-40 transition-all duration-500",
+          highlighted && "ring-2 ring-gold ring-offset-2 ring-offset-background opacity-100"
+        )}
+      >
+        <div className={cn("w-7 h-7 rounded-xl grid place-items-center shrink-0",
+          done === "confirmed" ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"
+        )}>
+          {done === "confirmed" ? <Check className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
+        </div>
+        <p className="text-[13px] font-medium text-foreground/70">
+          {done === "confirmed" ? "Combo confirmado" : "Descartado"}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <SwipeableCard
+      onSwipeLeft={onDiscard}
+      onSwipeRight={isFitunePending ? onRetry : onConfirm}
+      rightDisabled={!isFitunePending && !canConfirm}
+      rightDisabledLabel="Completa los datos"
+      onRightDisabledAttempt={() =>
+        toast.error("Faltan datos para confirmar — completa los 3 bloques")
+      }
+      disabled={isPending || busy !== null}
+    >
+      <article
+        data-action-id={action.id}
+        className={cn(
+          "relative bg-card border border-border rounded-2xl overflow-hidden",
+          "border-t-[3px]", meta.accent,
+          "transition-all duration-500 hover:shadow-[0_6px_28px_-8px_hsl(var(--foreground)/0.12)]",
+          highlighted && "ring-2 ring-gold ring-offset-2 ring-offset-background shadow-[0_0_24px_-4px_hsl(var(--gold)/0.55)]"
+        )}
+      >
+        {busy && (
+          <div className="absolute inset-0 z-10 bg-background/70 backdrop-blur-md grid place-items-center rounded-2xl animate-scale-in">
+            <div className={cn(
+              "flex items-center gap-2.5 px-4 py-2.5 rounded-full shadow-lg border",
+              busy === "discard"
+                ? "bg-card text-foreground border-border"
+                : "bg-primary text-primary-foreground border-primary"
+            )}>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span className="text-[13px] font-semibold tracking-tight">
+                {busy === "discard" ? "Descartando…" : busy === "retry" ? "Reintentando…" : "Enviando a FitTune…"}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Header */}
+        <div className={cn("flex items-center gap-2.5 px-4 py-3", meta.headerBg)}>
+          <div className={cn("w-7 h-7 rounded-lg grid place-items-center shrink-0", meta.iconBg)}>
+            <Icon className={cn("w-[15px] h-[15px]", meta.headerText)} />
+          </div>
+          <span className={cn("text-[11px] font-bold uppercase tracking-[0.1em]", meta.headerText)}>
+            {isFitunePending ? "Combo · pendiente FitTune" : "Combo · 3 pasos"}
+          </span>
+          <span className="ml-auto text-[11px] text-muted-foreground font-medium tabular-nums">
+            {relativeTime(action.created_at)}
+          </span>
+        </div>
+
+        {/* Body */}
+        <div className="px-4 py-4 space-y-4">
+          {/* Raw message */}
+          <div className="flex gap-2.5">
+            <MessageSquareQuote className="w-4 h-4 text-muted-foreground/50 shrink-0 mt-0.5" />
+            <p className="text-[13px] text-muted-foreground leading-relaxed italic">
+              &ldquo;{action.raw_message}&rdquo;
+            </p>
+          </div>
+
+          {/* Warnings */}
+          {action.warnings && action.warnings.length > 0 && (
+            <div className="flex items-start gap-2.5 bg-gold-soft dark:bg-gold-soft border border-gold/20 rounded-xl p-3">
+              <AlertCircle className="w-4 h-4 text-gold shrink-0 mt-0.5" />
+              <p className="text-[12px] text-foreground/75 leading-relaxed">{action.warnings.join(" · ")}</p>
+            </div>
+          )}
+
+          {/* Sección 1: Cliente */}
+          <ComboSection
+            label="1. Cliente nuevo"
+            icon={Users}
+            status={progress?.cliente.status ?? null}
+            error={progress?.cliente.error ?? null}
+            disabled={progress?.cliente.status === "done"}
+          >
+            <div className="grid grid-cols-2 gap-2.5">
+              <Field label="Nombre" icon={User}>
+                <input value={cliente.nombre} onChange={(e) => setCliente((p) => ({ ...p, nombre: e.target.value }))} placeholder="Ana" className="form-input pl-8" />
+              </Field>
+              <Field label="Apellido" icon={User}>
+                <input value={cliente.apellido} onChange={(e) => setCliente((p) => ({ ...p, apellido: e.target.value }))} placeholder="García" className="form-input pl-8" />
+              </Field>
+              <Field label="Email" icon={Mail} full>
+                <input type="email" value={cliente.email} onChange={(e) => setCliente((p) => ({ ...p, email: e.target.value }))} placeholder="ana@ejemplo.com" className="form-input pl-8" />
+              </Field>
+            </div>
+          </ComboSection>
+
+          {/* Sección 2: Membresía */}
+          <ComboSection
+            label="2. Membresía"
+            icon={CreditCard}
+            status={progress?.membresia.status ?? null}
+            error={progress?.membresia.error ?? null}
+            disabled={progress?.membresia.status === "done"}
+          >
+            <div className="grid grid-cols-2 gap-2.5">
+              <Field label="Paquete" icon={CreditCard}>
+                <select value={membresia.paquete} onChange={(e) => handlePaqueteChange(e.target.value)} className="form-input pl-8">
+                  <option value="">— elige —</option>
+                  {PACKAGES.map((p) => <option key={p}>{p}</option>)}
+                </select>
+              </Field>
+              <Field label="Precio MXN" icon={DollarSign}>
+                <input type="number" value={membresia.precio} onChange={(e) => setMembresia((p) => ({ ...p, precio: e.target.value }))} placeholder="0" className="form-input pl-8" />
+              </Field>
+              <Field label="Método de pago" icon={CreditCard} full>
+                <select value={membresia.metodo_pago} onChange={(e) => setMembresia((p) => ({ ...p, metodo_pago: e.target.value }))} className="form-input pl-8">
+                  <option value="">— elige —</option>
+                  {PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}
+                </select>
+              </Field>
+            </div>
+          </ComboSection>
+
+          {/* Sección 3: Reserva */}
+          <ComboSection
+            label="3. Reserva"
+            icon={CalendarDays}
+            status={progress?.reserva.status ?? null}
+            error={progress?.reserva.error ?? null}
+            disabled={progress?.reserva.status === "done"}
+          >
+            <div className="grid grid-cols-2 gap-2.5">
+              <Field label="Clase" icon={CalendarDays} full>
+                <select value={reserva.clase} onChange={(e) => setReserva((p) => ({ ...p, clase: e.target.value }))} className="form-input pl-8">
+                  <option value="">— elige —</option>
+                  {CLASSES.map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </Field>
+              <Field label="Fecha" icon={Calendar}>
+                <input type="date" value={reserva.fecha} onChange={(e) => setReserva((p) => ({ ...p, fecha: e.target.value }))} className="form-input pl-8" />
+              </Field>
+              <Field label="Hora" icon={Clock}>
+                <input type="time" value={reserva.hora} onChange={(e) => setReserva((p) => ({ ...p, hora: e.target.value }))} className="form-input pl-8" />
+              </Field>
+            </div>
+          </ComboSection>
+
+          {/* Error de fitune (solo en fitune_pending) */}
+          {isFitunePending && action.fitune_error && (
+            <div className="flex items-start gap-2.5 bg-destructive/8 dark:bg-destructive/10 border border-destructive/20 rounded-xl p-3">
+              <CircleAlert className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
+              <code className="text-[10px] text-muted-foreground bg-muted/50 rounded-lg px-2 py-1.5 break-all font-mono flex-1">
+                {action.fitune_error}
+              </code>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-border bg-muted/20 dark:bg-muted/10">
+          {!isFitunePending && (
+            <button
+              onClick={onDiscard}
+              disabled={isPending}
+              className="h-8 px-3 text-[12px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-xl transition-all duration-150 disabled:opacity-40"
+            >
+              Descartar
+            </button>
+          )}
+          {isFitunePending ? (
+            <button
+              onClick={onRetry}
+              disabled={isPending}
+              className="h-8 px-4 text-[13px] font-semibold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-all duration-150 disabled:opacity-35 inline-flex items-center gap-1.5"
+            >
+              {isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              {isPending ? "Reintentando…" : "Reintentar pasos fallados"}
+            </button>
+          ) : (
+            <button
+              onClick={onConfirm}
+              disabled={isPending || !canConfirm}
+              className="h-8 px-4 text-[13px] font-semibold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-all duration-150 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
+            >
+              {isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              {isPending ? "Procesando…" : "Confirmar combo"}
+            </button>
+          )}
+        </div>
+      </article>
+    </SwipeableCard>
+  );
+}
+
+/**
+ * Bloque de sección para un sub-paso del combo. Muestra un encabezado con el
+ * label + icono + sub-status (pending/done/failed cuando hay combo_progress).
+ * Cuando el sub-paso está 'done', el contenido se atenúa visualmente — Fátima
+ * no debe editar pasos ya completados (no se re-ejecutan en retry).
+ */
+function ComboSection({
+  label, icon: SectionIcon, status, error, disabled = false, children,
+}: {
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  status: ComboProgress["cliente"]["status"] | null;
+  error?: string | null;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  const statusTone = (() => {
+    if (status === "done") return { dot: "bg-success", text: "text-success", label: "Hecho" };
+    if (status === "failed") return { dot: "bg-destructive", text: "text-destructive", label: "Falló" };
+    if (status === "pending") return { dot: "bg-muted-foreground/40", text: "text-muted-foreground", label: "Pendiente" };
+    return null;
+  })();
+
+  return (
+    <div className={cn("rounded-2xl border border-border bg-muted/15 dark:bg-muted/10 p-3", disabled && "opacity-60")}>
+      <div className="flex items-center gap-2 mb-2.5">
+        <SectionIcon className="w-3.5 h-3.5 text-muted-foreground" />
+        <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-muted-foreground">{label}</span>
+        {statusTone && (
+          <span className={cn("ml-auto inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide", statusTone.text)}>
+            <span className={cn("w-1.5 h-1.5 rounded-full", statusTone.dot)} />
+            {statusTone.label}
+          </span>
+        )}
+      </div>
+      <div className={cn(disabled && "pointer-events-none")}>{children}</div>
+      {status === "failed" && error && (
+        <code className="block mt-2 text-[10px] text-muted-foreground bg-muted/50 rounded-lg px-2 py-1.5 break-all font-mono">
+          {error}
+        </code>
+      )}
+    </div>
   );
 }

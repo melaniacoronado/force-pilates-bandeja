@@ -15,6 +15,39 @@ export const PACKAGES = [
 ] as const;
 export type Package = (typeof PACKAGES)[number];
 
+/**
+ * Precio default por paquete (MXN). Fuente: lista vigente Mel/Fátima 2026-05-27.
+ *
+ * Usado para:
+ *  - Autopoblar el input "Precio" en /bandeja cuando Fátima elige paquete.
+ *  - Autopoblar `parsed_data.precio` cuando el mensaje trae paquete pero
+ *    no precio (ver `applyDefaultPrice` en parser.ts).
+ *
+ * Si Force cambia precios, basta tocar este objeto. Si Fátima cobra distinto
+ * para un cliente puntual, ella sobreescribe el input — el form respeta
+ * valores custom (ver `MembresiaForm` en action-card.tsx).
+ */
+export const PACKAGE_PRICES: Record<Package, number> = {
+  "Sesión Prueba": 150,
+  "1 Sesión":      250,
+  "4 Sesiones":   1000,
+  "8 Sesiones":   1800,
+  "12 Sesiones":  2700,
+  "16 Sesiones":  3400,
+  "Ilimitado":    4000,
+} as const;
+
+/** Helper tolerante: acepta string genérico, devuelve null si no hay match. */
+export function getDefaultPrice(paquete: string | null | undefined): number | null {
+  if (!paquete) return null;
+  return PACKAGE_PRICES[paquete as Package] ?? null;
+}
+
+/** Set de todos los precios default — útil para detectar overrides custom. */
+export const DEFAULT_PRICE_SET: ReadonlySet<number> = new Set(
+  Object.values(PACKAGE_PRICES)
+);
+
 export const CLASSES = [
   "Buns of Steel",
   "Upper Body",
@@ -55,7 +88,7 @@ export type UiPaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const CHANNELS = ["whatsapp", "instagram"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
-export const ACTION_TYPES = ["cliente", "membresia", "reserva"] as const;
+export const ACTION_TYPES = ["cliente", "membresia", "reserva", "combo"] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
 /** Vigencia estándar de cualquier paquete (1 mes desde fecha de compra). */

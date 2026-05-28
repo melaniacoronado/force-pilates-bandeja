@@ -3,6 +3,7 @@ import {
   CLASSES,
   PACKAGES,
   PAYMENT_METHODS,
+  getDefaultPrice,
   inferClassByWeekday,
   snapHourToSchedule,
   weekdayLabel,
@@ -20,8 +21,9 @@ const genAI = new GoogleGenerativeAI(process.env.GOOGLE_AI_API_KEY!);
 const SYSTEM_PROMPT = `Eres el parser de mensajes de Force Pilates Studio.
 
 Tu trabajo: leer un mensaje en español que la dueña reenvió al bot, identificar
-una de tres intenciones (cliente, membresía, reserva) y extraer los datos
-estructurados. Devuelves SIEMPRE un JSON válido — sin texto antes ni después.
+una de CUATRO intenciones (cliente, membresía, reserva, combo) y extraer los
+datos estructurados. Devuelves SIEMPRE un JSON válido — sin texto antes ni
+después.
 
 ## CATÁLOGO DE FORCE (fuente de verdad)
 
@@ -40,14 +42,23 @@ ${PAYMENT_METHODS.map((m) => `  - "${m}"`).join("\n")}
 Disparadores típicos: "agrego tu usuario", "agrega a", "creo el perfil de"
 Campos: nombre, apellido, email
 
-### "membresia" — vender paquete a un cliente
+### "membresia" — vender paquete a un cliente EXISTENTE
 Disparadores: "te agrego un paquete", "compra paquete", "le pongo membresía"
 Campos: cliente_nombre (full name como aparece en el msg), paquete, precio
 (número, sin signo de pesos), metodo_pago
 
-### "reserva" — reservar clase específica
+### "reserva" — reservar clase específica para cliente EXISTENTE
 Disparadores: "te agendo", "le aparto", "reservo"
 Campos: cliente_nombre, clase, fecha, hora
+
+### "combo" — cliente NUEVO + su primera membresía + su primera reserva
+Disparadores: el mensaje mezcla las 3 cosas. Señales obligatorias:
+  - un EMAIL explícito (no se puede crear cliente sin email)
+  - mención de un PAQUETE (catálogo o raw)
+  - mención de una FECHA u HORA para reservar clase
+Si el mensaje cumple las 3, devuelve intent="combo" en vez de partirlo.
+Ejemplos: "Crear cuenta Melania Hernández melania@x.com membresía Sesión Prueba
+pago transferencia, agenda clase hoy 6 pm".
 
 ## REGLAS IMPORTANTES
 
@@ -101,6 +112,17 @@ Para reserva:
     "clase_raw": null,
     "fecha": "2026-05-15",
     "hora": "18:00"
+  },
+  "warnings": []
+}
+
+Para combo:
+{
+  "intent": "combo",
+  "data": {
+    "cliente":   { "nombre": "Melania", "apellido": "Hernández", "email": "melania@x.com" },
+    "membresia": { "paquete": "Sesión Prueba", "paquete_raw": null, "precio": null, "metodo_pago": "Transferencia" },
+    "reserva":   { "clase": null, "clase_raw": null, "fecha": "2026-05-27", "hora": "18:00" }
   },
   "warnings": []
 }
@@ -196,33 +218,91 @@ async function generateWithRetry(userPrompt: string): Promise<string> {
  * - fecha cae en domingo: no hay clases — deja clase=null y agrega warning.
  * - fecha ausente: no se puede inferir.
  */
-function applyDefaultClassByWeekday(parsed: ParsedAction): void {
-  if (parsed.type !== "reserva") return;
-  const data = parsed.data as Record<string, unknown>;
-
+/**
+ * Helper genérico: aplica defaults de clase a un sub-objeto `reserva` con
+ * shape { clase, clase_raw, fecha, hora }. Usado tanto por reservas standalone
+ * como por sub-reserva dentro de un combo.
+ *
+ * Devuelve los warnings nuevos que generó, para que el caller los acumule en
+ * el campo `warnings` de la acción padre.
+ */
+function applyDefaultClassToReservaData(
+  data: Record<string, unknown>
+): string[] {
+  const warnings: string[] = [];
   const claseExisting = typeof data.clase === "string" ? data.clase.trim() : "";
   const claseRaw = typeof data.clase_raw === "string" ? data.clase_raw.trim() : "";
   const fecha = typeof data.fecha === "string" ? data.fecha.trim() : "";
 
-  if (claseExisting || claseRaw || !fecha) return;
+  if (claseExisting || claseRaw || !fecha) return warnings;
 
   const inferred = inferClassByWeekday(fecha);
   if (inferred) {
     data.clase = inferred;
     const day = weekdayLabel(fecha);
-    parsed.warnings = [
-      ...(parsed.warnings ?? []),
-      `Clase auto-seleccionada por día${day ? ` (${day} → ${inferred})` : ""}`,
-    ];
+    warnings.push(
+      `Clase auto-seleccionada por día${day ? ` (${day} → ${inferred})` : ""}`
+    );
   } else {
     const day = weekdayLabel(fecha);
     if (day === "domingo") {
-      parsed.warnings = [
-        ...(parsed.warnings ?? []),
-        "No hay clases los domingos — revisa la fecha",
-      ];
+      warnings.push("No hay clases los domingos — revisa la fecha");
     }
   }
+  return warnings;
+}
+
+/** Misma lógica que applyDefaultClassToReservaData pero para hour-snap. */
+function applyHourSnapToReservaData(data: Record<string, unknown>): string[] {
+  const warnings: string[] = [];
+  const hora = typeof data.hora === "string" ? data.hora.trim() : "";
+  const fecha = typeof data.fecha === "string" ? data.fecha.trim() : "";
+  if (!hora || !fecha) return warnings;
+
+  const { resolved, snapped, matched } = snapHourToSchedule(fecha, hora);
+
+  if (!matched) {
+    const day = weekdayLabel(fecha);
+    warnings.push(
+      `Hora ${hora} no coincide con el horario${day ? ` de ${day}` : ""}`
+    );
+    return warnings;
+  }
+
+  if (snapped && resolved !== hora) {
+    data.hora = resolved;
+    warnings.push(`Hora ajustada al horario (${hora} → ${resolved})`);
+  }
+  return warnings;
+}
+
+/** Misma lógica de default price, pero sobre un sub-objeto membresía genérico. */
+function applyDefaultPriceToMembresiaData(
+  data: Record<string, unknown>
+): string[] {
+  const warnings: string[] = [];
+  const paquete = typeof data.paquete === "string" ? data.paquete.trim() : "";
+  if (!paquete) return warnings;
+
+  const precioExisting = data.precio;
+  const hasPrice =
+    typeof precioExisting === "number" ||
+    (typeof precioExisting === "string" && precioExisting.trim() !== "");
+  if (hasPrice) return warnings;
+
+  const defaultPrice = getDefaultPrice(paquete);
+  if (defaultPrice == null) return warnings;
+
+  data.precio = defaultPrice;
+  warnings.push(`Precio default aplicado ($${defaultPrice})`);
+  return warnings;
+}
+
+function applyDefaultClassByWeekday(parsed: ParsedAction): void {
+  if (parsed.type !== "reserva") return;
+  const data = parsed.data as Record<string, unknown>;
+  const w = applyDefaultClassToReservaData(data);
+  if (w.length) parsed.warnings = [...(parsed.warnings ?? []), ...w];
 }
 
 /**
@@ -238,29 +318,56 @@ function applyDefaultClassByWeekday(parsed: ParsedAction): void {
 function applyHourSnap(parsed: ParsedAction): void {
   if (parsed.type !== "reserva") return;
   const data = parsed.data as Record<string, unknown>;
-  const hora = typeof data.hora === "string" ? data.hora.trim() : "";
-  const fecha = typeof data.fecha === "string" ? data.fecha.trim() : "";
-  if (!hora || !fecha) return;
+  const w = applyHourSnapToReservaData(data);
+  if (w.length) parsed.warnings = [...(parsed.warnings ?? []), ...w];
+}
 
-  const { resolved, snapped, matched } = snapHourToSchedule(fecha, hora);
+/**
+ * Si la membresía trae paquete válido pero no precio, lo poblamos con el
+ * default de catálogo (PACKAGE_PRICES). Esto evita que Fátima tenga que
+ * escribir el monto a mano en /bandeja cuando Force cobra el estándar.
+ *
+ * Casos:
+ *  - precio ya viene (parseado del mensaje, ej: "1200 por 4 sesiones"):
+ *    respetar siempre — el cliente pudo haber recibido descuento.
+ *  - paquete null o fuera de catálogo (paquete_raw): no podemos saber
+ *    el precio default — dejamos null para que Fátima decida.
+ *  - paquete válido + precio null: autopoblar + warning visible.
+ */
+function applyDefaultPrice(parsed: ParsedAction): void {
+  if (parsed.type !== "membresia") return;
+  const data = parsed.data as Record<string, unknown>;
+  const w = applyDefaultPriceToMembresiaData(data);
+  if (w.length) parsed.warnings = [...(parsed.warnings ?? []), ...w];
+}
 
-  if (!matched) {
-    // La HH no existe en el horario del día (probable que Fátima se equivocó
-    // o que la fecha sea otra). Dejamos la hora original y avisamos.
-    const day = weekdayLabel(fecha);
-    parsed.warnings = [
-      ...(parsed.warnings ?? []),
-      `Hora ${hora} no coincide con el horario${day ? ` de ${day}` : ""}`,
-    ];
-    return;
+/**
+ * Aplica TODOS los post-procesamientos a un combo:
+ *  - precio default a la sub-membresía
+ *  - clase por día a la sub-reserva
+ *  - hour-snap a la sub-reserva
+ *
+ * Cada helper devuelve warnings que acumulamos en `parsed.warnings`. Esto
+ * mantiene un solo array de warnings visible en la card combo.
+ */
+function applyComboPostProcessing(parsed: ParsedAction): void {
+  if (parsed.type !== "combo") return;
+  const data = parsed.data as {
+    cliente?: Record<string, unknown>;
+    membresia?: Record<string, unknown>;
+    reserva?: Record<string, unknown>;
+  };
+
+  const warnings: string[] = [];
+  if (data.membresia) {
+    warnings.push(...applyDefaultPriceToMembresiaData(data.membresia));
   }
-
-  if (snapped && resolved !== hora) {
-    data.hora = resolved;
-    parsed.warnings = [
-      ...(parsed.warnings ?? []),
-      `Hora ajustada al horario (${hora} → ${resolved})`,
-    ];
+  if (data.reserva) {
+    warnings.push(...applyDefaultClassToReservaData(data.reserva));
+    warnings.push(...applyHourSnapToReservaData(data.reserva));
+  }
+  if (warnings.length) {
+    parsed.warnings = [...(parsed.warnings ?? []), ...warnings];
   }
 }
 
@@ -290,7 +397,8 @@ ${rawMessage}
     if (
       obj.intent === "cliente" ||
       obj.intent === "membresia" ||
-      obj.intent === "reserva"
+      obj.intent === "reserva" ||
+      obj.intent === "combo"
     ) {
       intent = obj.intent;
       parsed = {
@@ -305,6 +413,19 @@ ${rawMessage}
       if (parsed.type === "reserva") {
         applyDefaultClassByWeekday(parsed);
         applyHourSnap(parsed);
+      }
+
+      // Post-procesamiento de membresías:
+      //   1. Autopoblar precio default por paquete si no vino del mensaje.
+      if (parsed.type === "membresia") {
+        applyDefaultPrice(parsed);
+      }
+
+      // Post-procesamiento de combos: aplica defaults de precio + clase + hora
+      // a las sub-secciones membresia y reserva, igual que se haría si vinieran
+      // como acciones standalone.
+      if (parsed.type === "combo") {
+        applyComboPostProcessing(parsed);
       }
     }
   } catch (err) {
