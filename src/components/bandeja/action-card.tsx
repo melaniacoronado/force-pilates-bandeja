@@ -1127,8 +1127,9 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
                 </ComboSection>
               );
             } else {
-              // membresia+reserva: cliente existente, mostramos resolver.
-              const selectedClient = matches?.find((m) => m.id === selectedClientId) ?? null;
+              // membresia+reserva: cliente existente, reusamos el ClientResolver
+              // standalone (top-1 auto-selected + input de búsqueda inline para
+              // cambiar de Mariana A a Mariana B si hay varios matches).
               idx += 1;
               sections.push(
                 <ComboSection
@@ -1139,28 +1140,13 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
                   error={null}
                   disabled={false}
                 >
-                  {loadingMatches ? (
-                    <p className="text-[12px] text-muted-foreground italic">Buscando coincidencias…</p>
-                  ) : matches && matches.length === 0 ? (
-                    <p className="text-[12px] text-destructive">
-                      No se encontró ningún cliente con "{initialClienteNombre}". Revisa el mensaje original.
-                    </p>
-                  ) : selectedClient ? (
-                    <div className="rounded-xl border border-border bg-card px-3 py-2.5 flex items-center gap-2.5">
-                      <User className="w-3.5 h-3.5 text-muted-foreground" />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[13px] font-medium text-foreground truncate">{selectedClient.nombre} {selectedClient.apellido}</div>
-                        {selectedClient.email && (
-                          <div className="text-[11px] text-muted-foreground truncate">{selectedClient.email}</div>
-                        )}
-                      </div>
-                      {matches && matches.length > 1 && (
-                        <span className="text-[10px] text-muted-foreground">+{matches.length - 1} más</span>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-[12px] text-muted-foreground italic">Sin cliente seleccionado.</p>
-                  )}
+                  <ClientResolver
+                    loading={loadingMatches}
+                    matches={matches}
+                    selectedId={selectedClientId}
+                    onSelect={setSelectedClientId}
+                    rawNameFromMessage={initialClienteNombre || "cliente"}
+                  />
                 </ComboSection>
               );
             }
