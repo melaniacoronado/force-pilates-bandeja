@@ -818,7 +818,7 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
 
   async function onConfirm() {
     if (!canConfirm) {
-      toast.error("Faltan datos en el combo");
+      toast.error("Faltan datos para confirmar");
       return;
     }
     setBusy("confirm");
@@ -841,7 +841,7 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
           hora: reserva.hora,
         },
       });
-      if (result?.ok) { toast.success("Combo OK en FitTune"); setDone("confirmed"); }
+      if (result?.ok) { toast.success("Enviado a FitTune"); setDone("confirmed"); }
       else toast.error(result?.error ?? "Error desconocido");
       setBusy(null);
     });
@@ -858,10 +858,36 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
   }
 
   async function onRetry() {
+    // El retry combo manda el state ACTUAL del card como override, no el
+    // payload original. Si Fátima editó algún campo (típico: arreglar la
+    // clase u hora después del fallo), el retry debe usar los valores
+    // nuevos. Sin esto, el retry reusaba el payload guardado al confirmar
+    // y volvía a fallar con los mismos datos viejos.
+    if (!canConfirm) {
+      toast.error("Faltan datos para reintentar");
+      return;
+    }
     setBusy("retry");
     startTransition(async () => {
-      const r = await retryFitune(action.id);
-      if (r.ok) { toast.success("Combo completado"); setDone("confirmed"); }
+      const r = await retryFitune(action.id, {
+        type: "combo",
+        cliente: {
+          nombre: cliente.nombre.trim(),
+          apellido: cliente.apellido.trim(),
+          email: cliente.email.trim(),
+        },
+        membresia: {
+          paquete: membresia.paquete as Package,
+          precio: parseFloat(membresia.precio || "0"),
+          metodo_pago: membresia.metodo_pago as UiPaymentMethod,
+        },
+        reserva: {
+          clase: reserva.clase as ClassType,
+          fecha: reserva.fecha,
+          hora: reserva.hora,
+        },
+      });
+      if (r.ok) { toast.success("Cliente + membresía + reserva completados"); setDone("confirmed"); }
       else toast.error(r.error ?? "Retry falló");
       setBusy(null);
     });
@@ -882,7 +908,7 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
           {done === "confirmed" ? <Check className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
         </div>
         <p className="text-[13px] font-medium text-foreground/70">
-          {done === "confirmed" ? "Combo confirmado" : "Descartado"}
+          {done === "confirmed" ? "Confirmado" : "Descartado"}
         </p>
       </div>
     );
@@ -930,7 +956,7 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
             <Icon className={cn("w-[15px] h-[15px]", meta.headerText)} />
           </div>
           <span className={cn("text-[11px] font-bold uppercase tracking-[0.1em]", meta.headerText)}>
-            {isFitunePending ? "Combo · pendiente FitTune" : "Combo · 3 pasos"}
+            {isFitunePending ? "Cliente + membresía + reserva · pendiente FitTune" : "Cliente + membresía + reserva"}
           </span>
           <span className="ml-auto text-[11px] text-muted-foreground font-medium tabular-nums">
             {relativeTime(action.created_at)}
@@ -1065,7 +1091,7 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
               className="h-8 px-4 text-[13px] font-semibold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-all duration-150 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
             >
               {isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              {isPending ? "Procesando…" : "Confirmar combo"}
+              {isPending ? "Procesando…" : "Confirmar todo"}
             </button>
           )}
         </div>

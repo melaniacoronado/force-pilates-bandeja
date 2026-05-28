@@ -509,7 +509,7 @@ async function confirmCombo(
       fitune_response: allDone ? {} : null,
       fitune_error: allDone
         ? null
-        : `Combo parcial — falló: ${failedSteps.join(", ")}`.slice(0, 500),
+        : `Acción parcial — falló: ${failedSteps.join(", ")}`.slice(0, 500),
     })
     .eq("id", pendingId);
 
@@ -523,7 +523,7 @@ async function confirmCombo(
   }
   return {
     ok: false,
-    error: `Combo parcial — falló: ${failedSteps.join(", ")}. Puedes reintentar desde la bandeja.`,
+    error: `Acción parcial — falló: ${failedSteps.join(", ")}. Puedes reintentar desde la bandeja.`,
   };
 }
 
@@ -804,7 +804,7 @@ async function retryCombo(
       fitune_response: allDone ? {} : null,
       fitune_error: allDone
         ? null
-        : `Combo parcial — falló: ${failedSteps.join(", ")}`.slice(0, 500),
+        : `Acción parcial — falló: ${failedSteps.join(", ")}`.slice(0, 500),
     })
     .eq("id", pendingId);
 
@@ -819,7 +819,18 @@ async function retryCombo(
 }
 
 export async function retryFitune(
-  pendingId: string
+  pendingId: string,
+  /**
+   * Override opcional del payload guardado en BD. Hoy se usa SOLO para combo:
+   * el ComboCard manda los valores actuales del form (incluyendo las
+   * ediciones que Fátima hizo después del confirm original), porque los
+   * pasos failed pueden tener datos distintos a los originales — por ejemplo
+   * cambió la hora de la reserva o la clase. Sin este override, el retry
+   * reusaba el `confirm_payload` viejo y volvía a fallar con los mismos
+   * datos. Cuando viene, se persiste a BD para que los próximos retries
+   * también usen los valores corregidos.
+   */
+  comboOverride?: ConfirmComboPayload
 ): Promise<{ ok: boolean; error?: string }> {
   const supabase = createServiceClient();
 
@@ -847,7 +858,21 @@ export async function retryFitune(
     };
   }
 
-  const payload = row.confirm_payload as ConfirmPayload;
+  let payload = row.confirm_payload as ConfirmPayload;
+
+  // Combo: si el ComboCard mandó override con ediciones del form, persistirlo
+  // a BD y usarlo de aquí en adelante. Solo aplica cuando ambos lados son combo.
+  if (
+    comboOverride &&
+    comboOverride.type === "combo" &&
+    payload.type === "combo"
+  ) {
+    await supabase
+      .from("pending_actions")
+      .update({ confirm_payload: comboOverride })
+      .eq("id", pendingId);
+    payload = comboOverride;
+  }
 
   // Combo: retry parcial — solo los pasos en 'failed' o 'pending', respetando
   // los que ya están 'done'.

@@ -5,6 +5,7 @@ import {
   PAYMENT_METHODS,
   getDefaultPrice,
   inferClassByWeekday,
+  normalizePackageName,
   snapHourToSchedule,
   weekdayLabel,
   type Channel,
@@ -65,6 +66,11 @@ pago transferencia, agenda clase hoy 6 pm".
 1. **paquete**: si el mensaje menciona un número de clases que NO está en
    catálogo (ej: "10 clases"), guarda lo crudo en \`paquete_raw\` y deja
    \`paquete\` en null. Lo mismo para "clase" → \`clase_raw\`.
+
+   **Alias importante:** "Sesión Prueba" es el paquete de prueba ($150).
+   Cualquier mención de "clase prueba", "clase de prueba", "sesión prueba"
+   o simplemente "prueba" (sin número de sesiones) → \`paquete: "Sesión Prueba"\`.
+   Force solo tiene UN paquete de prueba — no preguntes ni dudes.
 
 2. **fecha**: convierte a formato ISO YYYY-MM-DD. Si dice "hoy", "mañana",
    "el viernes", interpretar relativo a la fecha actual que te paso.
@@ -276,6 +282,39 @@ function applyHourSnapToReservaData(data: Record<string, unknown>): string[] {
   return warnings;
 }
 
+/**
+ * Si la membresía trae `paquete` fuera de catálogo o vacío, intenta resolver
+ * desde `paquete_raw` (o desde el propio `paquete` mal escrito) usando los
+ * aliases de PACKAGE_ALIASES (ej: "Clase prueba" → "Sesión Prueba"). Es
+ * defensa-en-profundidad: incluso si Gemini ignora la regla del prompt y deja
+ * "Clase prueba" en raw, acá lo canonizamos para que aplique precio default
+ * y se pueda confirmar sin que Fátima escriba el paquete a mano.
+ */
+function applyPackageAliasToMembresiaData(
+  data: Record<string, unknown>
+): string[] {
+  const warnings: string[] = [];
+  const current = typeof data.paquete === "string" ? data.paquete.trim() : "";
+  const raw = typeof data.paquete_raw === "string" ? data.paquete_raw.trim() : "";
+
+  // Si paquete ya es canónico válido, nada que hacer.
+  if (current && PACKAGES.includes(current as (typeof PACKAGES)[number])) {
+    return warnings;
+  }
+
+  // Intentar normalizar: primero el `paquete` mal escrito, luego `paquete_raw`.
+  const candidate = normalizePackageName(current) ?? normalizePackageName(raw);
+  if (!candidate) return warnings;
+
+  data.paquete = candidate;
+  data.paquete_raw = null;
+  // Solo warnear si la fuente del match fue un alias (no si ya venía bien).
+  if (current.toLowerCase() !== candidate.toLowerCase()) {
+    warnings.push(`Paquete reconocido como "${candidate}"`);
+  }
+  return warnings;
+}
+
 /** Misma lógica de default price, pero sobre un sub-objeto membresía genérico. */
 function applyDefaultPriceToMembresiaData(
   data: Record<string, unknown>
@@ -337,7 +376,11 @@ function applyHourSnap(parsed: ParsedAction): void {
 function applyDefaultPrice(parsed: ParsedAction): void {
   if (parsed.type !== "membresia") return;
   const data = parsed.data as Record<string, unknown>;
-  const w = applyDefaultPriceToMembresiaData(data);
+  // Canonizar alias antes de buscar precio default — "Clase prueba" debe
+  // resolver a "Sesión Prueba" antes de aplicar PACKAGE_PRICES.
+  const aliasWarnings = applyPackageAliasToMembresiaData(data);
+  const priceWarnings = applyDefaultPriceToMembresiaData(data);
+  const w = [...aliasWarnings, ...priceWarnings];
   if (w.length) parsed.warnings = [...(parsed.warnings ?? []), ...w];
 }
 
@@ -360,6 +403,8 @@ function applyComboPostProcessing(parsed: ParsedAction): void {
 
   const warnings: string[] = [];
   if (data.membresia) {
+    // Canonizar alias antes de aplicar precio (ver applyDefaultPrice).
+    warnings.push(...applyPackageAliasToMembresiaData(data.membresia));
     warnings.push(...applyDefaultPriceToMembresiaData(data.membresia));
   }
   if (data.reserva) {

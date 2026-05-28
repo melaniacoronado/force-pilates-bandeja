@@ -246,7 +246,7 @@ export function buildSuccessPushBody(args: {
     if (done.reserva) parts.push("reserva");
     const okList = parts.length > 0 ? parts.join(" + ") : "nada";
     return {
-      title: "⚠️ Combo parcial",
+      title: "⚠️ Acción parcial",
       body: `${cliente} — OK: ${okList}. Revisa la bandeja.`,
     };
   }

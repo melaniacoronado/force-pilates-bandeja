@@ -48,6 +48,86 @@ export const DEFAULT_PRICE_SET: ReadonlySet<number> = new Set(
   Object.values(PACKAGE_PRICES)
 );
 
+/**
+ * Aliases informales que la gente usa al referirse a un paquete oficial.
+ * Mapea variantes en minúsculas/sin acentos a un nombre canónico de PACKAGES.
+ *
+ * Reglas de matching:
+ *  - case-insensitive
+ *  - acentos opcionales (se normalizan al comparar)
+ *  - solo se aplica si el match es de palabra clave clara (no fuzzy)
+ *
+ * Hoy: "Sesión Prueba" acepta "clase prueba", "sesión prueba", "sesion prueba",
+ * "clase de prueba" (como aparece en FitTune) y "prueba" a secas.
+ *
+ * Si se agregan aliases para otros paquetes (ej: "ilimi" → "Ilimitado"),
+ * agregar acá y la lógica del prompt + normalizador los toma sin más cambios.
+ */
+export const PACKAGE_ALIASES: ReadonlyArray<{
+  canonical: Package;
+  patterns: ReadonlyArray<string>;
+}> = [
+  {
+    canonical: "Sesión Prueba",
+    patterns: [
+      "sesion prueba",
+      "sesión prueba",
+      "clase prueba",
+      "clase de prueba",
+      "prueba",
+    ],
+  },
+];
+
+/** Quita acentos + lowercase + colapsa espacios. Para comparar texto libre. */
+function normalizeText(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Si `input` (típicamente `paquete` o `paquete_raw` del parser) coincide con
+ * algún alias conocido, devuelve el nombre canónico de PACKAGES. Si ya viene
+ * un nombre canónico exacto, también lo devuelve. Si no hay match, null.
+ *
+ * Usado tanto en el parser (post-process del LLM) como en cualquier lugar
+ * donde recibamos texto libre de paquete que queramos consolidar.
+ */
+export function normalizePackageName(
+  input: string | null | undefined
+): Package | null {
+  if (!input) return null;
+  const raw = input.trim();
+  if (!raw) return null;
+
+  // 1. Match canónico directo (case-insensitive).
+  const lower = raw.toLowerCase();
+  const canonical = PACKAGES.find((p) => p.toLowerCase() === lower);
+  if (canonical) return canonical;
+
+  // 2. Match por alias normalizado.
+  const norm = normalizeText(raw);
+  for (const { canonical, patterns } of PACKAGE_ALIASES) {
+    if (patterns.some((p) => normalizeText(p) === norm)) {
+      return canonical;
+    }
+  }
+
+  // 3. Fallback contains "prueba" — Force solo tiene un paquete con esa
+  // palabra (Sesión Prueba), así que cualquier mención de "prueba" como
+  // intent de paquete cae acá. NO aplica si el texto ya menciona un
+  // paquete de sesiones múltiples ("8 sesiones de prueba" no es Sesión Prueba).
+  if (/\bprueba\b/.test(norm) && !/\d+\s*sesion/.test(norm)) {
+    return "Sesión Prueba";
+  }
+
+  return null;
+}
+
 export const CLASSES = [
   "Buns of Steel",
   "Upper Body",
