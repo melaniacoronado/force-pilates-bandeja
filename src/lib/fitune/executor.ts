@@ -11,6 +11,7 @@
  */
 
 import type { Package, ClassType, UiPaymentMethod } from "@/lib/catalog";
+import { snapHourToSchedule } from "@/lib/catalog";
 import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
 import { ensureFituneSession } from "./auth";
 
@@ -531,6 +532,27 @@ function to12h(hora24: string): string {
 export async function registrarReserva(
   payload: RegistrarReservaPayload
 ): Promise<FituneResult> {
+  // ── Auto-snap de hora al horario real de Force ──
+  // Fátima a veces escribe "10:00" en el card cuando el slot real es "10:15".
+  // FitTune no tiene clase a las 10:00 y el executor falla con timeout buscando
+  // un evento que no existe. Snappeamos acá en el último momento para que
+  // valga tanto si vino del parser como si Fátima editó a mano.
+  // Si la hora no aplica al día (matched=false), fallamos con error claro
+  // antes de gastar una sesión de Browserbase.
+  const snap = snapHourToSchedule(payload.fecha, payload.hora);
+  if (!snap.matched) {
+    return {
+      ok: false,
+      error: `La hora ${payload.hora} no aplica al ${payload.fecha} — revisa el horario`,
+    };
+  }
+  const horaResolved = snap.resolved;
+  if (snap.snapped) {
+    console.log(
+      `[fitune:registrarReserva] Hora ajustada: ${payload.hora} → ${horaResolved}`
+    );
+  }
+
   let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
   try {
     const ctx = await getAuthenticatedContext();
@@ -556,9 +578,9 @@ export async function registrarReserva(
         );
       });
 
-    // Buscar la clase por nombre + hora
+    // Buscar la clase por nombre + hora (ya snappeada al slot real)
     const labelClase = CLASE_LABEL[payload.clase];
-    const hora12 = to12h(payload.hora);
+    const hora12 = to12h(horaResolved);
     console.log(
       `[fitune:registrarReserva] Buscando clase "${labelClase}" a las ${hora12}`
     );
