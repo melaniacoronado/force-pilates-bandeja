@@ -46,35 +46,60 @@ export interface ParsedReservation {
 }
 
 /**
- * Combo: las 3 acciones en un solo mensaje. Disparado por mensajes tipo
- * "Crear cuenta Melania melania@x.com membresía 4 Sesiones transferencia,
- *  agenda hoy 6 pm". El parser detecta automáticamente cuando el mensaje
- *  trae email + paquete + fecha/hora.
+ * Combo: 2 ó 3 acciones encadenadas en un solo mensaje. El parser detecta
+ * automáticamente y devuelve un `kind` que indica qué sub-pasos aplican:
  *
- * Notar que `cliente` NO tiene `cliente_nombre` (se construye con nombre +
- * apellido) y que `membresia`/`reserva` tampoco — el cliente apenas se está
- * creando, no se resuelve contra la BD.
+ *  - "cliente+membresia"           → cliente NUEVO + su primera membresía,
+ *                                    sin reserva. Ej: "crea cuenta Ana
+ *                                    ana@x.com 4 sesiones transferencia".
+ *
+ *  - "membresia+reserva"           → cliente EXISTENTE en BD, le agrego
+ *                                    paquete + lo agendo. Ej: "agrega 4
+ *                                    sesiones a Mariana y agéndala mañana
+ *                                    10am". `cliente_nombre` se usa para
+ *                                    resolver el id (igual que las
+ *                                    acciones standalone).
+ *
+ *  - "cliente+membresia+reserva"   → el caso completo. Ej: "crea cuenta
+ *                                    Melania melania@x.com 4 sesiones
+ *                                    transferencia, agenda hoy 6pm".
+ *
+ * En las dos variantes que crean cliente, `cliente` tiene nombre/apellido/
+ * email y se inserta directo. En la variante de cliente existente, el
+ * sub-objeto `cliente` se reemplaza por `cliente_nombre: string` (a resolver).
+ *
+ * El sub-objeto que no aplica al kind viene como `null` o ausente.
  */
+export type ComboKind =
+  | "cliente+membresia"
+  | "membresia+reserva"
+  | "cliente+membresia+reserva";
+
 export interface ParsedCombo {
   type: "combo";
   data: {
-    cliente: {
+    kind: ComboKind;
+    /** Solo presente en kinds que crean cliente nuevo. */
+    cliente?: {
       nombre: string | null;
       apellido: string | null;
       email: string | null;
-    };
+    } | null;
+    /** Solo presente en kinds con cliente existente (texto a resolver). */
+    cliente_nombre?: string | null;
     membresia: {
       paquete: Package | null;
       paquete_raw: string | null;
       precio: number | null;
       metodo_pago: UiPaymentMethod | null;
     };
-    reserva: {
+    /** Solo presente cuando el kind incluye reserva. */
+    reserva?: {
       clase: ClassType | null;
       clase_raw: string | null;
       fecha: string | null;
       hora: string | null;
-    };
+    } | null;
   };
   warnings: string[];
 }
@@ -99,20 +124,17 @@ export interface ParseResult {
  */
 export type ComboStepStatus = "pending" | "done" | "failed";
 
+/**
+ * Estado de los sub-pasos. Cada slot puede ser `null` cuando el kind NO
+ * incluye ese paso (ej: en "cliente+membresia" no hay reserva → reserva=null).
+ * El executor y la UI tratan `null` como "no aplica" — se skipean.
+ */
 export interface ComboProgress {
-  cliente: {
-    status: ComboStepStatus;
-    fitune_id?: string | null;
-    error?: string | null;
-  };
-  membresia: {
-    status: ComboStepStatus;
-    error?: string | null;
-  };
-  reserva: {
-    status: ComboStepStatus;
-    error?: string | null;
-  };
+  cliente:
+    | { status: ComboStepStatus; fitune_id?: string | null; error?: string | null }
+    | null;
+  membresia: { status: ComboStepStatus; error?: string | null } | null;
+  reserva: { status: ComboStepStatus; error?: string | null } | null;
 }
 
 /** Estado guardado en Supabase */

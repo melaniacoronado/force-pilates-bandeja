@@ -143,28 +143,40 @@ interface ConfirmReservationPayload {
 }
 
 /**
- * Combo: cliente nuevo + su membresía + su reserva en una sola pasada.
- * NO trae cliente_id porque el cliente apenas se está creando — se inserta
- * en BD local primero, capturamos el id, y los sub-pasos lo usan.
+ * Combo: varias acciones encadenadas. 3 variantes (`kind`):
+ *
+ * - "cliente+membresia+reserva" — cliente NUEVO + membresía + reserva.
+ *     Lo que existía hasta 2026-05-27. Sin cliente_id (se crea en el flow).
+ *
+ * - "cliente+membresia" — cliente NUEVO + membresía, SIN reserva.
+ *     Variante para "agregar cliente y darle paquete" sin agendar.
+ *
+ * - "membresia+reserva" — cliente EXISTENTE (cliente_id ya resuelto en UI) +
+ *     membresía + reserva. Para "agregar paquete a Mariana y agendarla".
+ *
+ * El discriminador `kind` decide qué pasos corre confirmCombo/retryCombo.
  */
-export interface ConfirmComboPayload {
-  type: "combo";
-  cliente: {
-    nombre: string;
-    apellido: string;
-    email: string;
-  };
-  membresia: {
-    paquete: Package;
-    precio: number;
-    metodo_pago: UiPaymentMethod;
-  };
-  reserva: {
-    clase: ClassType;
-    fecha: string;
-    hora: string;
-  };
-}
+export type ConfirmComboPayload =
+  | {
+      type: "combo";
+      kind: "cliente+membresia+reserva";
+      cliente: { nombre: string; apellido: string; email: string };
+      membresia: { paquete: Package; precio: number; metodo_pago: UiPaymentMethod };
+      reserva: { clase: ClassType; fecha: string; hora: string };
+    }
+  | {
+      type: "combo";
+      kind: "cliente+membresia";
+      cliente: { nombre: string; apellido: string; email: string };
+      membresia: { paquete: Package; precio: number; metodo_pago: UiPaymentMethod };
+    }
+  | {
+      type: "combo";
+      kind: "membresia+reserva";
+      cliente_id: string;
+      membresia: { paquete: Package; precio: number; metodo_pago: UiPaymentMethod };
+      reserva: { clase: ClassType; fecha: string; hora: string };
+    };
 
 type ConfirmPayload =
   | ConfirmClientPayload
@@ -188,62 +200,75 @@ async function notifySuccess(
   comboProgress?: ComboProgress
 ): Promise<void> {
   try {
+    // Resolver nombre del cliente según el shape del payload.
     let clienteNombre: string;
+    let clienteEmail: string | undefined;
+    let clienteIdToResolve: string | undefined;
 
     if (payload.type === "cliente") {
       clienteNombre = `${payload.nombre} ${payload.apellido}`.trim();
+      clienteEmail = payload.email;
     } else if (payload.type === "combo") {
-      clienteNombre = `${payload.cliente.nombre} ${payload.cliente.apellido}`.trim();
+      if (payload.kind === "membresia+reserva") {
+        clienteIdToResolve = payload.cliente_id;
+        clienteNombre = "Cliente";
+      } else {
+        clienteNombre = `${payload.cliente.nombre} ${payload.cliente.apellido}`.trim();
+        clienteEmail = payload.cliente.email;
+      }
     } else {
+      clienteIdToResolve = payload.cliente_id;
+      clienteNombre = "Cliente";
+    }
+
+    if (clienteIdToResolve) {
       const { data: clientData } = await supabase
         .from("clients")
         .select("nombre, apellido")
-        .eq("id", payload.cliente_id)
+        .eq("id", clienteIdToResolve)
         .maybeSingle();
-      clienteNombre = clientData
-        ? `${clientData.nombre} ${clientData.apellido}`.trim()
-        : "Cliente";
+      if (clientData) {
+        clienteNombre = `${clientData.nombre} ${clientData.apellido}`.trim();
+      }
     }
+
+    // Extraer datos para el body según tipo y kind.
+    const paquete =
+      payload.type === "membresia"
+        ? payload.paquete
+        : payload.type === "combo"
+          ? payload.membresia.paquete
+          : undefined;
+
+    const reservaData = (() => {
+      if (payload.type === "reserva") {
+        return { clase: payload.clase, fecha: payload.fecha, hora: payload.hora };
+      }
+      if (payload.type === "combo" && "reserva" in payload) {
+        return {
+          clase: payload.reserva.clase,
+          fecha: payload.reserva.fecha,
+          hora: payload.reserva.hora,
+        };
+      }
+      return { clase: undefined, fecha: undefined, hora: undefined };
+    })();
 
     const push = buildSuccessPushBody({
       type: payload.type,
+      kind: payload.type === "combo" ? payload.kind : undefined,
       clienteNombre,
-      email:
-        payload.type === "cliente"
-          ? payload.email
-          : payload.type === "combo"
-            ? payload.cliente.email
-            : undefined,
-      paquete:
-        payload.type === "membresia"
-          ? payload.paquete
-          : payload.type === "combo"
-            ? payload.membresia.paquete
-            : undefined,
-      clase:
-        payload.type === "reserva"
-          ? payload.clase
-          : payload.type === "combo"
-            ? payload.reserva.clase
-            : undefined,
-      fecha:
-        payload.type === "reserva"
-          ? payload.fecha
-          : payload.type === "combo"
-            ? payload.reserva.fecha
-            : undefined,
-      hora:
-        payload.type === "reserva"
-          ? payload.hora
-          : payload.type === "combo"
-            ? payload.reserva.hora
-            : undefined,
+      email: clienteEmail,
+      paquete,
+      clase: reservaData.clase,
+      fecha: reservaData.fecha,
+      hora: reservaData.hora,
       comboDone:
         payload.type === "combo" && comboProgress
           ? {
-              cliente: comboProgress.cliente.status === "done",
-              membresia: comboProgress.membresia.status === "done",
-              reserva: comboProgress.reserva.status === "done",
+              cliente: comboProgress.cliente?.status === "done",
+              membresia: comboProgress.membresia?.status === "done",
+              reserva: comboProgress.reserva?.status === "done",
             }
           : undefined,
     });
@@ -331,47 +356,73 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/** Helper de inspección de variantes del combo. */
+function comboHasCliente(p: ConfirmComboPayload): p is Extract<
+  ConfirmComboPayload,
+  { kind: "cliente+membresia" | "cliente+membresia+reserva" }
+> {
+  return p.kind !== "membresia+reserva";
+}
+function comboHasReserva(p: ConfirmComboPayload): p is Extract<
+  ConfirmComboPayload,
+  { kind: "cliente+membresia+reserva" | "membresia+reserva" }
+> {
+  return p.kind !== "cliente+membresia";
+}
+
 /**
- * Flow combo: cliente nuevo + su membresía inicial + su primera reserva,
- * todo en una sola pasada.
+ * Construye el progreso inicial según qué pasos aplica el kind. Slots no
+ * aplicables van como `null` — la UI los esconde y los retries los saltan.
+ */
+function initialProgressFor(kind: ConfirmComboPayload["kind"]): ComboProgress {
+  return {
+    cliente:
+      kind === "membresia+reserva" ? null : { status: "pending" },
+    membresia: { status: "pending" }, // siempre aplica
+    reserva:
+      kind === "cliente+membresia" ? null : { status: "pending" },
+  };
+}
+
+/**
+ * Flow combo: ejecuta los pasos que aplica el kind.
  *
- * Orden:
- *  1. INSERT cliente + membership en BD local (si esto falla, abortar).
- *  2. FitTune crearCliente. Si falla → marcar membresía+reserva como skipped
- *     (no se pueden hacer sin el cliente en FitTune).
- *  3. FitTune asignarMembresia. Si falla → marcar reserva como skipped.
- *  4. FitTune registrarReserva. Si OK → decrementar sesiones membership local.
+ * - "cliente+membresia+reserva": insert cliente local → crearCliente → asignarMembresia → registrarReserva.
+ * - "cliente+membresia":         insert cliente local → crearCliente → asignarMembresia. NO reserva.
+ * - "membresia+reserva":         cliente_id existente → insert membership → asignarMembresia → registrarReserva.
  *
- * Cada paso se persiste en pending_actions.combo_progress para retry parcial.
+ * Cada paso persiste en pending_actions.combo_progress para retry parcial.
  */
 async function confirmCombo(
   pendingId: string,
   payload: ConfirmComboPayload,
   supabase: ReturnType<typeof createServiceClient>
 ): Promise<{ ok: boolean; error?: string }> {
-  // ─── Paso 0: progreso inicial ───────────────────────────────────────────
-  const progress: ComboProgress = {
-    cliente: { status: "pending" },
-    membresia: { status: "pending" },
-    reserva: { status: "pending" },
-  };
+  const progress = initialProgressFor(payload.kind);
+  const includesCliente = comboHasCliente(payload);
+  const includesReserva = comboHasReserva(payload);
 
-  // ─── Paso 1: BD local (cliente + membership). Si falla, abortamos. ──────
+  // ─── Paso 1: BD local. Resolver/crear cliente_id e insertar membership. ──
   let clienteIdLocal: string;
   let membershipIdLocal: string;
   let membershipRow: { sesiones_usadas: number | null; paquete: string };
   try {
-    const { data: clienteData, error: clienteErr } = await supabase
-      .from("clients")
-      .insert({
-        nombre: payload.cliente.nombre,
-        apellido: payload.cliente.apellido,
-        email: payload.cliente.email.toLowerCase(),
-      })
-      .select("id")
-      .single();
-    if (clienteErr || !clienteData) throw clienteErr ?? new Error("insert client failed");
-    clienteIdLocal = clienteData.id;
+    if (includesCliente) {
+      const { data: clienteData, error: clienteErr } = await supabase
+        .from("clients")
+        .insert({
+          nombre: payload.cliente.nombre,
+          apellido: payload.cliente.apellido,
+          email: payload.cliente.email.toLowerCase(),
+        })
+        .select("id")
+        .single();
+      if (clienteErr || !clienteData) throw clienteErr ?? new Error("insert client failed");
+      clienteIdLocal = clienteData.id;
+    } else {
+      // kind=membresia+reserva: el cliente ya existe en BD, vino el id desde UI.
+      clienteIdLocal = payload.cliente_id;
+    }
 
     const { data: memData, error: memErr } = await supabase
       .from("memberships")
@@ -394,49 +445,72 @@ async function confirmCombo(
     return { ok: false, error: `No se pudo guardar localmente: ${msg}` };
   }
 
-  // Persistir payload + progreso inicial para retry y para que la UI vea
-  // el progreso aunque la función se caiga a mitad.
+  // Persistir payload + progreso inicial.
   await supabase
     .from("pending_actions")
     .update({ confirm_payload: payload, combo_progress: progress })
     .eq("id", pendingId);
 
-  // ─── Paso 2: FitTune crearCliente ───────────────────────────────────────
+  // Resolver nombre completo para los pasos de FitTune que buscan al cliente
+  // en el chooser. Para kind con cliente nuevo, lo armamos del payload. Para
+  // kind con cliente existente, traerlo de BD.
+  let nombreCompleto: string;
+  if (includesCliente) {
+    nombreCompleto = `${payload.cliente.nombre} ${payload.cliente.apellido}`;
+  } else {
+    const { data: cli } = await supabase
+      .from("clients")
+      .select("nombre, apellido")
+      .eq("id", clienteIdLocal)
+      .maybeSingle();
+    nombreCompleto = cli ? `${cli.nombre} ${cli.apellido}` : "";
+  }
+
+  // ─── Paso 2: FitTune crearCliente (solo si kind incluye cliente) ────────
   const { crearCliente, asignarMembresia, registrarReserva } = await import(
     "@/lib/fitune/executor"
   );
 
-  const r1 = await crearCliente({
-    nombre: payload.cliente.nombre,
-    apellido: payload.cliente.apellido,
-    email: payload.cliente.email.toLowerCase(),
-  });
+  if (includesCliente) {
+    const r1 = await crearCliente({
+      nombre: payload.cliente.nombre,
+      apellido: payload.cliente.apellido,
+      email: payload.cliente.email.toLowerCase(),
+    });
 
-  if (r1.ok) {
-    progress.cliente = { status: "done" };
-  } else {
-    progress.cliente = {
-      status: "failed",
-      error: `${r1.error}${r1.detail ? `: ${r1.detail}` : ""}`.slice(0, 500),
-    };
-    // Sin cliente en FitTune, los siguientes pasos son imposibles. Marcamos
-    // como failed con razón clara para que el retry vuelva a intentar todo
-    // en orden cuando se resuelva el bloqueo (sesión expirada, network, etc).
-    progress.membresia = { status: "failed", error: "Bloqueado: cliente no creado en FitTune" };
-    progress.reserva = { status: "failed", error: "Bloqueado: cliente no creado en FitTune" };
+    if (r1.ok) {
+      progress.cliente = { status: "done" };
+    } else {
+      progress.cliente = {
+        status: "failed",
+        error: `${r1.error}${r1.detail ? `: ${r1.detail}` : ""}`.slice(0, 500),
+      };
+      // Sin cliente en FitTune, los pasos que dependen de él son imposibles.
+      progress.membresia = {
+        status: "failed",
+        error: "Bloqueado: cliente no creado en FitTune",
+      };
+      if (progress.reserva) {
+        progress.reserva = {
+          status: "failed",
+          error: "Bloqueado: cliente no creado en FitTune",
+        };
+      }
+    }
+    await supabase
+      .from("pending_actions")
+      .update({ combo_progress: progress })
+      .eq("id", pendingId);
   }
 
-  await supabase
-    .from("pending_actions")
-    .update({ combo_progress: progress })
-    .eq("id", pendingId);
-
-  // ─── Paso 3: FitTune asignarMembresia (solo si paso 2 OK) ───────────────
-  if (progress.cliente.status === "done") {
-    await sleepMs(2500); // que FitTune indexe al cliente nuevo
+  // ─── Paso 3: FitTune asignarMembresia ───────────────────────────────────
+  const clienteListo =
+    !includesCliente || progress.cliente?.status === "done";
+  if (clienteListo && progress.membresia?.status !== "failed") {
+    if (includesCliente) await sleepMs(2500); // FitTune indexa al cliente nuevo
 
     const r2 = await asignarMembresia({
-      cliente_nombre_completo: `${payload.cliente.nombre} ${payload.cliente.apellido}`,
+      cliente_nombre_completo: nombreCompleto,
       paquete: payload.membresia.paquete,
       metodo_pago: payload.membresia.metodo_pago,
     });
@@ -448,7 +522,12 @@ async function confirmCombo(
         status: "failed",
         error: `${r2.error}${r2.detail ? `: ${r2.detail}` : ""}`.slice(0, 500),
       };
-      progress.reserva = { status: "failed", error: "Bloqueado: membresía no asignada en FitTune" };
+      if (progress.reserva) {
+        progress.reserva = {
+          status: "failed",
+          error: "Bloqueado: membresía no asignada en FitTune",
+        };
+      }
     }
 
     await supabase
@@ -457,12 +536,16 @@ async function confirmCombo(
       .eq("id", pendingId);
   }
 
-  // ─── Paso 4: FitTune registrarReserva (solo si paso 3 OK) ───────────────
-  if (progress.membresia.status === "done") {
+  // ─── Paso 4: FitTune registrarReserva (solo si kind incluye reserva) ────
+  if (
+    includesReserva &&
+    progress.membresia?.status === "done" &&
+    progress.reserva?.status !== "failed"
+  ) {
     await sleepMs(2000);
 
     const r3 = await registrarReserva({
-      cliente_nombre_completo: `${payload.cliente.nombre} ${payload.cliente.apellido}`,
+      cliente_nombre_completo: nombreCompleto,
       clase: payload.reserva.clase,
       fecha: payload.reserva.fecha,
       hora: payload.reserva.hora,
@@ -470,7 +553,6 @@ async function confirmCombo(
 
     if (r3.ok) {
       progress.reserva = { status: "done" };
-      // Decrementar sesiones (solo si no es Ilimitado)
       if (membershipRow.paquete !== "Ilimitado") {
         await supabase
           .from("memberships")
@@ -491,15 +573,21 @@ async function confirmCombo(
   }
 
   // ─── Cierre: status final ───────────────────────────────────────────────
+  // Un paso null cuenta como "n/a" — no entra en allDone ni en failedSteps.
+  const stepDone = (s: { status: string } | null) =>
+    s === null || s.status === "done";
+  const stepFailed = (s: { status: string } | null) =>
+    s !== null && s.status === "failed";
+
   const allDone =
-    progress.cliente.status === "done" &&
-    progress.membresia.status === "done" &&
-    progress.reserva.status === "done";
+    stepDone(progress.cliente) &&
+    stepDone(progress.membresia) &&
+    stepDone(progress.reserva);
 
   const failedSteps: string[] = [];
-  if (progress.cliente.status === "failed") failedSteps.push("cliente");
-  if (progress.membresia.status === "failed") failedSteps.push("membresía");
-  if (progress.reserva.status === "failed") failedSteps.push("reserva");
+  if (stepFailed(progress.cliente)) failedSteps.push("cliente");
+  if (stepFailed(progress.membresia)) failedSteps.push("membresía");
+  if (stepFailed(progress.reserva)) failedSteps.push("reserva");
 
   await supabase
     .from("pending_actions")
@@ -513,14 +601,10 @@ async function confirmCombo(
     })
     .eq("id", pendingId);
 
-  // Push: éxito completo o aviso de combo parcial.
   await notifySuccess(payload, supabase, progress);
-
   revalidatePath("/bandeja");
 
-  if (allDone) {
-    return { ok: true };
-  }
+  if (allDone) return { ok: true };
   return {
     ok: false,
     error: `Acción parcial — falló: ${failedSteps.join(", ")}. Puedes reintentar desde la bandeja.`,
@@ -687,78 +771,113 @@ async function retryCombo(
   prevProgress: ComboProgress | null,
   supabase: ReturnType<typeof createServiceClient>
 ): Promise<{ ok: boolean; error?: string }> {
-  const progress: ComboProgress = prevProgress ?? {
-    cliente: { status: "pending" },
-    membresia: { status: "pending" },
-    reserva: { status: "pending" },
-  };
+  const progress: ComboProgress = prevProgress ?? initialProgressFor(payload.kind);
+  const includesCliente = comboHasCliente(payload);
+  const includesReserva = comboHasReserva(payload);
+
+  // Si el prev progress se quedó sin slots por un kind viejo (migración),
+  // reconciliar — asegurar que los slots aplicables existan como mínimo
+  // 'pending'. Los slots de pasos NO aplicables al kind quedan null.
+  if (includesCliente && progress.cliente === null) {
+    progress.cliente = { status: "pending" };
+  } else if (!includesCliente) {
+    progress.cliente = null;
+  }
+  if (progress.membresia === null) {
+    progress.membresia = { status: "pending" };
+  }
+  if (includesReserva && progress.reserva === null) {
+    progress.reserva = { status: "pending" };
+  } else if (!includesReserva) {
+    progress.reserva = null;
+  }
 
   const { crearCliente, asignarMembresia, registrarReserva } = await import(
     "@/lib/fitune/executor"
   );
 
-  // Cliente
-  if (progress.cliente.status !== "done") {
+  // Resolver nombre completo del cliente.
+  let nombreCompleto: string;
+  if (includesCliente) {
+    nombreCompleto = `${payload.cliente.nombre} ${payload.cliente.apellido}`;
+  } else {
+    const { data: cli } = await supabase
+      .from("clients")
+      .select("nombre, apellido")
+      .eq("id", payload.cliente_id)
+      .maybeSingle();
+    nombreCompleto = cli ? `${cli.nombre} ${cli.apellido}` : "";
+  }
+
+  // ── Paso cliente (solo si aplica y no está done) ──
+  if (includesCliente && progress.cliente?.status !== "done") {
     const r1 = await crearCliente({
       nombre: payload.cliente.nombre,
       apellido: payload.cliente.apellido,
       email: payload.cliente.email.toLowerCase(),
     });
-    if (r1.ok) {
-      progress.cliente = { status: "done" };
-    } else {
-      progress.cliente = {
-        status: "failed",
-        error: `${r1.error}${r1.detail ? `: ${r1.detail}` : ""}`.slice(0, 500),
-      };
-    }
+    progress.cliente = r1.ok
+      ? { status: "done" }
+      : {
+          status: "failed",
+          error: `${r1.error}${r1.detail ? `: ${r1.detail}` : ""}`.slice(0, 500),
+        };
     await supabase
       .from("pending_actions")
       .update({ combo_progress: progress })
       .eq("id", pendingId);
   }
 
-  // Membresía (depende de cliente OK)
-  if (progress.cliente.status === "done" && progress.membresia.status !== "done") {
-    await sleepMs(2500);
+  // ── Paso membresía ──
+  const clienteListo = !includesCliente || progress.cliente?.status === "done";
+  if (clienteListo && progress.membresia?.status !== "done") {
+    if (includesCliente) await sleepMs(2500);
     const r2 = await asignarMembresia({
-      cliente_nombre_completo: `${payload.cliente.nombre} ${payload.cliente.apellido}`,
+      cliente_nombre_completo: nombreCompleto,
       paquete: payload.membresia.paquete,
       metodo_pago: payload.membresia.metodo_pago,
     });
-    if (r2.ok) {
-      progress.membresia = { status: "done" };
-    } else {
-      progress.membresia = {
-        status: "failed",
-        error: `${r2.error}${r2.detail ? `: ${r2.detail}` : ""}`.slice(0, 500),
-      };
-    }
+    progress.membresia = r2.ok
+      ? { status: "done" }
+      : {
+          status: "failed",
+          error: `${r2.error}${r2.detail ? `: ${r2.detail}` : ""}`.slice(0, 500),
+        };
     await supabase
       .from("pending_actions")
       .update({ combo_progress: progress })
       .eq("id", pendingId);
   }
 
-  // Reserva (depende de membresía OK)
-  if (progress.membresia.status === "done" && progress.reserva.status !== "done") {
+  // ── Paso reserva (solo si aplica) ──
+  if (
+    includesReserva &&
+    progress.membresia?.status === "done" &&
+    progress.reserva?.status !== "done"
+  ) {
     await sleepMs(2000);
     const r3 = await registrarReserva({
-      cliente_nombre_completo: `${payload.cliente.nombre} ${payload.cliente.apellido}`,
+      cliente_nombre_completo: nombreCompleto,
       clase: payload.reserva.clase,
       fecha: payload.reserva.fecha,
       hora: payload.reserva.hora,
     });
     if (r3.ok) {
       progress.reserva = { status: "done" };
-      // Decrementar sesiones en la membership local que insertamos al inicio.
-      // Como no tenemos el membership_id en el payload, lo buscamos por
-      // client+paquete (lo último creado por este combo).
-      const { data: cli } = await supabase
-        .from("clients")
-        .select("id")
-        .eq("email", payload.cliente.email.toLowerCase())
-        .maybeSingle();
+      // Decrementar sesiones de la última membership del cliente. Resolver
+      // el id según el kind: el confirmCombo creó al cliente (lookup por
+      // email) o ya vino en el payload (cliente_id).
+      const { data: cli } = includesCliente
+        ? await supabase
+            .from("clients")
+            .select("id")
+            .eq("email", payload.cliente.email.toLowerCase())
+            .maybeSingle()
+        : await supabase
+            .from("clients")
+            .select("id")
+            .eq("id", payload.cliente_id)
+            .maybeSingle();
       if (cli) {
         const { data: mem } = await supabase
           .from("memberships")
@@ -786,15 +905,20 @@ async function retryCombo(
       .eq("id", pendingId);
   }
 
+  const stepDone = (s: { status: string } | null) =>
+    s === null || s.status === "done";
+  const stepFailed = (s: { status: string } | null) =>
+    s !== null && s.status === "failed";
+
   const allDone =
-    progress.cliente.status === "done" &&
-    progress.membresia.status === "done" &&
-    progress.reserva.status === "done";
+    stepDone(progress.cliente) &&
+    stepDone(progress.membresia) &&
+    stepDone(progress.reserva);
 
   const failedSteps: string[] = [];
-  if (progress.cliente.status === "failed") failedSteps.push("cliente");
-  if (progress.membresia.status === "failed") failedSteps.push("membresía");
-  if (progress.reserva.status === "failed") failedSteps.push("reserva");
+  if (stepFailed(progress.cliente)) failedSteps.push("cliente");
+  if (stepFailed(progress.membresia)) failedSteps.push("membresía");
+  if (stepFailed(progress.reserva)) failedSteps.push("reserva");
 
   await supabase
     .from("pending_actions")

@@ -148,21 +148,36 @@ export function buildPushBody(action: {
   const data = action.parsed_data as Record<string, string | null | undefined>;
 
   if (action.type === "combo") {
-    // En combo, parsed_data tiene { cliente: {...}, membresia: {...}, reserva: {...} }
+    // parsed_data del combo tiene { kind, cliente?, cliente_nombre?, membresia, reserva? }
     const root = action.parsed_data as {
-      cliente?: { nombre?: string | null; apellido?: string | null; email?: string | null };
+      kind?: string;
+      cliente?: { nombre?: string | null; apellido?: string | null; email?: string | null } | null;
+      cliente_nombre?: string | null;
       membresia?: { paquete?: string | null; paquete_raw?: string | null };
-      reserva?: { fecha?: string | null; hora?: string | null };
+      reserva?: { fecha?: string | null; hora?: string | null } | null;
     };
-    const nombreFull = [root.cliente?.nombre, root.cliente?.apellido]
-      .filter(Boolean)
-      .join(" ")
-      .trim();
-    const cliente = nombreFull || "Cliente nuevo";
+    const kind = root.kind ?? "cliente+membresia+reserva";
+    const hasCliente = kind !== "membresia+reserva";
+    const hasReserva = kind !== "cliente+membresia";
+
+    const nombreFull = hasCliente
+      ? [root.cliente?.nombre, root.cliente?.apellido].filter(Boolean).join(" ").trim()
+      : (root.cliente_nombre ?? "").trim();
+    const cliente = nombreFull || (hasCliente ? "Cliente nuevo" : "Cliente");
     const paquete = root.membresia?.paquete ?? root.membresia?.paquete_raw ?? "paquete";
-    const when = [root.reserva?.fecha, root.reserva?.hora].filter(Boolean).join(" ");
+    const when = hasReserva
+      ? [root.reserva?.fecha, root.reserva?.hora].filter(Boolean).join(" ")
+      : "";
+
+    const title =
+      kind === "cliente+membresia"
+        ? "🔔 Cliente + membresía"
+        : kind === "membresia+reserva"
+          ? "🔔 Membresía + reserva"
+          : "🔔 Cliente + membresía + reserva";
+
     return {
-      title: "🔔 Cliente + membresía + reserva",
+      title,
       body: when ? `${cliente} — ${paquete} · ${when}` : `${cliente} — ${paquete}`,
     };
   }
@@ -216,6 +231,8 @@ export function buildPushBody(action: {
  */
 export function buildSuccessPushBody(args: {
   type: "cliente" | "membresia" | "reserva" | "combo";
+  /** Solo para type='combo': qué variante (afecta título y body). */
+  kind?: "cliente+membresia" | "membresia+reserva" | "cliente+membresia+reserva";
   clienteNombre: string;
   email?: string;
   paquete?: string;
@@ -228,22 +245,36 @@ export function buildSuccessPushBody(args: {
   const cliente = args.clienteNombre.trim() || "Cliente";
 
   if (args.type === "combo") {
+    const kind = args.kind ?? "cliente+membresia+reserva";
+    const hasCliente = kind !== "membresia+reserva";
+    const hasReserva = kind !== "cliente+membresia";
     const done = args.comboDone ?? { cliente: true, membresia: true, reserva: true };
-    const all = done.cliente && done.membresia && done.reserva;
-    if (all) {
-      const when = [args.fecha, args.hora].filter(Boolean).join(" ");
+    // Para evaluar "todo OK", ignoramos los pasos que no aplican al kind.
+    const allDone =
+      (!hasCliente || done.cliente) &&
+      done.membresia &&
+      (!hasReserva || done.reserva);
+
+    if (allDone) {
+      const when = hasReserva ? [args.fecha, args.hora].filter(Boolean).join(" ") : "";
+      const title =
+        kind === "cliente+membresia"
+          ? "✅ Cliente + membresía"
+          : kind === "membresia+reserva"
+            ? "✅ Membresía + reserva"
+            : "✅ Cliente + membresía + reserva";
       return {
-        title: "✅ Cliente + membresía + reserva",
+        title,
         body: when
           ? `${cliente} — ${args.paquete ?? "paquete"} · ${when}`
           : `${cliente} — ${args.paquete ?? "paquete"}`,
       };
     }
-    // Algo falló: listar lo que sí quedó.
+    // Algo falló: listar lo que sí quedó (solo entre los pasos aplicables).
     const parts: string[] = [];
-    if (done.cliente) parts.push("cliente");
+    if (hasCliente && done.cliente) parts.push("cliente");
     if (done.membresia) parts.push("membresía");
-    if (done.reserva) parts.push("reserva");
+    if (hasReserva && done.reserva) parts.push("reserva");
     const okList = parts.length > 0 ? parts.join(" + ") : "nada";
     return {
       title: "⚠️ Acción parcial",

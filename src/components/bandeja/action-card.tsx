@@ -30,7 +30,7 @@ import {
   type UiPaymentMethod,
   type ClassType,
 } from "@/lib/catalog";
-import type { ComboProgress, PendingActionRow } from "@/lib/types";
+import type { ComboStepStatus, PendingActionRow } from "@/lib/types";
 import {
   confirmAction,
   discardAction,
@@ -741,12 +741,19 @@ interface ComboCardProps {
   highlighted?: boolean;
 }
 
+type ComboKind =
+  | "cliente+membresia"
+  | "membresia+reserva"
+  | "cliente+membresia+reserva";
+
 /**
  * Estructura esperada de action.parsed_data cuando type='combo'.
  * Defensiva: cada sub-objeto puede ser parcial si Gemini no extrajo todo.
  */
 interface ComboParsedData {
-  cliente?: { nombre?: string | null; apellido?: string | null; email?: string | null };
+  kind?: ComboKind;
+  cliente?: { nombre?: string | null; apellido?: string | null; email?: string | null } | null;
+  cliente_nombre?: string | null;
   membresia?: {
     paquete?: string | null;
     paquete_raw?: string | null;
@@ -758,7 +765,14 @@ interface ComboParsedData {
     clase_raw?: string | null;
     fecha?: string | null;
     hora?: string | null;
-  };
+  } | null;
+}
+
+/** Label legible del kind para mostrar en headers de la card combo. */
+function comboLabel(k: ComboKind): string {
+  if (k === "cliente+membresia") return "Cliente + membresía";
+  if (k === "membresia+reserva") return "Membresía + reserva";
+  return "Cliente + membresía + reserva";
 }
 
 function ComboCard({ action, highlighted = false }: ComboCardProps) {
@@ -768,39 +782,74 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
   const [done, setDone] = useState<"confirmed" | "discarded" | null>(null);
   const [busy, setBusy] = useState<"confirm" | "discard" | "retry" | null>(null);
 
-  // Fuentes de hidratación, por prioridad:
-  //  1. confirm_payload (lo que Fátima confirmó). Tiene tipos limpios y NO
-  //     trae raws — más confiable cuando la acción ya fue confirmada y
-  //     estamos en estado fitune_pending (retry).
-  //  2. parsed_data (lo que Gemini extrajo). Fallback para acciones nuevas
-  //     que aún no se han confirmado.
-  // Esto evita el bug: si Gemini no extrajo apellido o paquete cae en raw,
-  // el state local de Cliente/Membresía queda vacío al hidratar desde
-  // parsed_data. Como esas secciones están done (`pointer-events-none`),
-  // Fátima no puede arreglarlas → el `canConfirm` bloquea el retry con
-  // "Faltan datos" aunque la sección que importa (reserva) sí esté completa.
+  // Fuentes de hidratación: prioridad confirm_payload (Fátima ya validó) y
+  // fallback a parsed_data (lo que Gemini extrajo). Ver razonamiento extenso
+  // en la sesión 2026-05-27 noche.
   const parsed = (action.parsed_data ?? {}) as ComboParsedData;
   const confirmed = (action.confirm_payload ?? null) as ConfirmComboPayload | null;
   const isCombo = confirmed?.type === "combo";
 
+  // Inferir kind: confirm_payload manda, sino parsed, sino default seguro.
+  const kind: ComboKind =
+    (isCombo ? confirmed.kind : parsed.kind) ?? "cliente+membresia+reserva";
+  const hasCliente = kind !== "membresia+reserva";
+  const hasReserva = kind !== "cliente+membresia";
+
+  // Helpers para leer de confirm o parsed con narrowing por kind.
+  const cClienteSrc = isCombo && confirmed.kind !== "membresia+reserva"
+    ? confirmed.cliente
+    : null;
+  const cMembresiaSrc = isCombo ? confirmed.membresia : null;
+  const cReservaSrc = isCombo && confirmed.kind !== "cliente+membresia"
+    ? confirmed.reserva
+    : null;
+
   const [cliente, setCliente] = useState({
-    nombre: (isCombo ? confirmed.cliente.nombre : parsed.cliente?.nombre) ?? "",
-    apellido: (isCombo ? confirmed.cliente.apellido : parsed.cliente?.apellido) ?? "",
-    email: (isCombo ? confirmed.cliente.email : parsed.cliente?.email) ?? "",
+    nombre: (cClienteSrc?.nombre ?? parsed.cliente?.nombre) ?? "",
+    apellido: (cClienteSrc?.apellido ?? parsed.cliente?.apellido) ?? "",
+    email: (cClienteSrc?.email ?? parsed.cliente?.email) ?? "",
   });
+
+  // Para kind="membresia+reserva", el cliente es referencial — mostramos
+  // un resolver (auto-selecciona top-1, igual que MembresiaForm standalone).
+  const initialClienteNombre = isCombo && confirmed.kind === "membresia+reserva"
+    ? "" // el id ya fue resuelto; usamos selectedClientId
+    : (parsed.cliente_nombre ?? "").trim();
+  const initialClienteId = isCombo && confirmed.kind === "membresia+reserva"
+    ? confirmed.cliente_id
+    : null;
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(initialClienteId);
+  const [matches, setMatches] = useState<ClientMatch[] | null>(null);
+  const [loadingMatches, setLoadingMatches] = useState(false);
+
+  // Resolver de cliente para membresia+reserva: igual que las acciones
+  // standalone, busca por nombre y auto-selecciona top-1.
+  useEffect(() => {
+    if (kind !== "membresia+reserva") return;
+    // Si ya tenemos id (porque vino del confirm_payload), no buscar.
+    if (initialClienteId) return;
+    if (!initialClienteNombre) { setMatches([]); return; }
+    setLoadingMatches(true);
+    resolveClientByName(initialClienteNombre).then((m) => {
+      setMatches(m);
+      setLoadingMatches(false);
+      if (m.length > 0) setSelectedClientId(m[0].id);
+    });
+  }, [kind, initialClienteNombre, initialClienteId]);
+
   const [membresia, setMembresia] = useState({
-    paquete: (isCombo ? confirmed.membresia.paquete : (parsed.membresia?.paquete ?? "")) as string,
-    precio: isCombo
-      ? String(confirmed.membresia.precio ?? "")
+    paquete: (cMembresiaSrc?.paquete ?? parsed.membresia?.paquete ?? "") as string,
+    precio: cMembresiaSrc
+      ? String(cMembresiaSrc.precio ?? "")
       : parsed.membresia?.precio != null
         ? String(parsed.membresia.precio)
         : "",
-    metodo_pago: (isCombo ? confirmed.membresia.metodo_pago : (parsed.membresia?.metodo_pago ?? "")) as string,
+    metodo_pago: (cMembresiaSrc?.metodo_pago ?? parsed.membresia?.metodo_pago ?? "") as string,
   });
   const [reserva, setReserva] = useState({
-    clase: (isCombo ? confirmed.reserva.clase : (parsed.reserva?.clase ?? "")) as string,
-    fecha: (isCombo ? confirmed.reserva.fecha : parsed.reserva?.fecha) ?? "",
-    hora: (isCombo ? confirmed.reserva.hora : parsed.reserva?.hora) ?? "",
+    clase: (cReservaSrc?.clase ?? parsed.reserva?.clase ?? "") as string,
+    fecha: (cReservaSrc?.fecha ?? parsed.reserva?.fecha) ?? "",
+    hora: (cReservaSrc?.hora ?? parsed.reserva?.hora) ?? "",
   });
 
   // Auto-poblar precio cuando cambia el paquete (mismo patrón que MembresiaForm)
@@ -821,31 +870,38 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
   const isFitunePending = action.status === "fitune_pending";
 
   // Validez por sección — separamos para poder pedir solo lo que toca según
-  // el flujo (confirm inicial vs retry parcial).
-  const clienteOk = Boolean(cliente.nombre.trim() && cliente.apellido.trim() && cliente.email.trim());
+  // el flujo (confirm inicial vs retry parcial) y según el kind (qué bloques
+  // están en pantalla).
+  const clienteOk = hasCliente
+    ? Boolean(cliente.nombre.trim() && cliente.apellido.trim() && cliente.email.trim())
+    : Boolean(selectedClientId);
   const membresiaOk = Boolean(membresia.paquete && membresia.precio && membresia.metodo_pago);
-  const reservaOk = Boolean(reserva.clase && reserva.fecha && reserva.hora);
+  const reservaOk = hasReserva
+    ? Boolean(reserva.clase && reserva.fecha && reserva.hora)
+    : true;
 
-  // Confirm inicial: los 3 bloques deben estar completos.
+  // Confirm inicial: los bloques aplicables al kind deben estar completos.
   const canConfirm = clienteOk && membresiaOk && reservaOk;
 
   // Retry: solo exigimos campos de pasos NO done. Los done ya están en
   // FitTune; el state local puede estar vacío si parsed_data no traía esos
-  // datos y el step ya está bloqueado para edición.
+  // datos. Slots null (paso no aplicable) cuentan como "OK".
   const canRetry =
-    (progress?.cliente.status === "done" || clienteOk) &&
-    (progress?.membresia.status === "done" || membresiaOk) &&
-    (progress?.reserva.status === "done" || reservaOk);
+    (!hasCliente || progress?.cliente?.status === "done" || clienteOk) &&
+    (progress?.membresia?.status === "done" || membresiaOk) &&
+    (!hasReserva || progress?.reserva?.status === "done" || reservaOk);
 
-  async function onConfirm() {
-    if (!canConfirm) {
-      toast.error("Faltan datos para confirmar");
-      return;
-    }
-    setBusy("confirm");
-    startTransition(async () => {
-      const result = await confirmAction(action.id, {
+  /**
+   * Arma el payload del confirm/retry. Discrimina por kind para que el server
+   * reciba el shape correcto (sin campos extra del kind viejo). Devuelve null
+   * si el state actual no es suficiente para construir el payload.
+   */
+  function buildComboPayload(): ConfirmComboPayload | null {
+    if (kind === "cliente+membresia+reserva") {
+      if (!clienteOk || !membresiaOk || !reservaOk) return null;
+      return {
         type: "combo",
+        kind,
         cliente: {
           nombre: cliente.nombre.trim(),
           apellido: cliente.apellido.trim(),
@@ -861,7 +917,53 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
           fecha: reserva.fecha,
           hora: reserva.hora,
         },
-      });
+      };
+    }
+    if (kind === "cliente+membresia") {
+      if (!clienteOk || !membresiaOk) return null;
+      return {
+        type: "combo",
+        kind,
+        cliente: {
+          nombre: cliente.nombre.trim(),
+          apellido: cliente.apellido.trim(),
+          email: cliente.email.trim(),
+        },
+        membresia: {
+          paquete: membresia.paquete as Package,
+          precio: parseFloat(membresia.precio || "0"),
+          metodo_pago: membresia.metodo_pago as UiPaymentMethod,
+        },
+      };
+    }
+    // kind === "membresia+reserva"
+    if (!selectedClientId || !membresiaOk || !reservaOk) return null;
+    return {
+      type: "combo",
+      kind,
+      cliente_id: selectedClientId,
+      membresia: {
+        paquete: membresia.paquete as Package,
+        precio: parseFloat(membresia.precio || "0"),
+        metodo_pago: membresia.metodo_pago as UiPaymentMethod,
+      },
+      reserva: {
+        clase: reserva.clase as ClassType,
+        fecha: reserva.fecha,
+        hora: reserva.hora,
+      },
+    };
+  }
+
+  async function onConfirm() {
+    const payload = buildComboPayload();
+    if (!payload) {
+      toast.error("Faltan datos para confirmar");
+      return;
+    }
+    setBusy("confirm");
+    startTransition(async () => {
+      const result = await confirmAction(action.id, payload);
       if (result?.ok) { toast.success("Enviado a FitTune"); setDone("confirmed"); }
       else toast.error(result?.error ?? "Error desconocido");
       setBusy(null);
@@ -879,38 +981,23 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
   }
 
   async function onRetry() {
-    // El retry combo manda el state ACTUAL del card como override, no el
-    // payload original. Si Fátima editó algún campo (típico: arreglar la
-    // clase u hora después del fallo), el retry debe usar los valores
-    // nuevos. Sin esto, el retry reusaba el payload guardado al confirmar
-    // y volvía a fallar con los mismos datos viejos.
-    // Validamos con canRetry, NO canConfirm — los pasos ya done no necesitan
-    // tener su sección llena en el state local (no se re-ejecutan).
+    // El retry manda el state ACTUAL del card como override. Si Fátima editó
+    // algún campo después del fallo (típico: arreglar clase u hora), el retry
+    // usa esos valores. Validamos con canRetry — los pasos done no se
+    // re-ejecutan, no necesitan su sección llena en el state local.
     if (!canRetry) {
+      toast.error("Faltan datos para reintentar");
+      return;
+    }
+    const payload = buildComboPayload();
+    if (!payload) {
       toast.error("Faltan datos para reintentar");
       return;
     }
     setBusy("retry");
     startTransition(async () => {
-      const r = await retryFitune(action.id, {
-        type: "combo",
-        cliente: {
-          nombre: cliente.nombre.trim(),
-          apellido: cliente.apellido.trim(),
-          email: cliente.email.trim(),
-        },
-        membresia: {
-          paquete: membresia.paquete as Package,
-          precio: parseFloat(membresia.precio || "0"),
-          metodo_pago: membresia.metodo_pago as UiPaymentMethod,
-        },
-        reserva: {
-          clase: reserva.clase as ClassType,
-          fecha: reserva.fecha,
-          hora: reserva.hora,
-        },
-      });
-      if (r.ok) { toast.success("Cliente + membresía + reserva completados"); setDone("confirmed"); }
+      const r = await retryFitune(action.id, payload);
+      if (r.ok) { toast.success("Acción completada"); setDone("confirmed"); }
       else toast.error(r.error ?? "Retry falló");
       setBusy(null);
     });
@@ -983,7 +1070,7 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
             <Icon className={cn("w-[15px] h-[15px]", meta.headerText)} />
           </div>
           <span className={cn("text-[11px] font-bold uppercase tracking-[0.1em]", meta.headerText)}>
-            {isFitunePending ? "Cliente + membresía + reserva · pendiente FitTune" : "Cliente + membresía + reserva"}
+            {comboLabel(kind)}{isFitunePending ? " · pendiente FitTune" : ""}
           </span>
           <span className="ml-auto text-[11px] text-muted-foreground font-medium tabular-nums">
             {relativeTime(action.created_at)}
@@ -1008,77 +1095,137 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
             </div>
           )}
 
-          {/* Sección 1: Cliente */}
-          <ComboSection
-            label="1. Cliente nuevo"
-            icon={Users}
-            status={progress?.cliente.status ?? null}
-            error={progress?.cliente.error ?? null}
-            disabled={progress?.cliente.status === "done"}
-          >
-            <div className="grid grid-cols-2 gap-2.5">
-              <Field label="Nombre" icon={User}>
-                <input value={cliente.nombre} onChange={(e) => setCliente((p) => ({ ...p, nombre: e.target.value }))} placeholder="Ana" className="form-input pl-8" />
-              </Field>
-              <Field label="Apellido" icon={User}>
-                <input value={cliente.apellido} onChange={(e) => setCliente((p) => ({ ...p, apellido: e.target.value }))} placeholder="García" className="form-input pl-8" />
-              </Field>
-              <Field label="Email" icon={Mail} full>
-                <input type="email" value={cliente.email} onChange={(e) => setCliente((p) => ({ ...p, email: e.target.value }))} placeholder="ana@ejemplo.com" className="form-input pl-8" />
-              </Field>
-            </div>
-          </ComboSection>
+          {(() => {
+            // Render dinámico de secciones según kind. Numeración va contando
+            // las secciones realmente mostradas (1..n) — si no hay cliente,
+            // membresía es la 1, no la 2.
+            const sections: React.ReactNode[] = [];
+            let idx = 0;
 
-          {/* Sección 2: Membresía */}
-          <ComboSection
-            label="2. Membresía"
-            icon={CreditCard}
-            status={progress?.membresia.status ?? null}
-            error={progress?.membresia.error ?? null}
-            disabled={progress?.membresia.status === "done"}
-          >
-            <div className="grid grid-cols-2 gap-2.5">
-              <Field label="Paquete" icon={CreditCard}>
-                <select value={membresia.paquete} onChange={(e) => handlePaqueteChange(e.target.value)} className="form-input pl-8">
-                  <option value="">— elige —</option>
-                  {PACKAGES.map((p) => <option key={p}>{p}</option>)}
-                </select>
-              </Field>
-              <Field label="Precio MXN" icon={DollarSign}>
-                <input type="number" value={membresia.precio} onChange={(e) => setMembresia((p) => ({ ...p, precio: e.target.value }))} placeholder="0" className="form-input pl-8" />
-              </Field>
-              <Field label="Método de pago" icon={CreditCard} full>
-                <select value={membresia.metodo_pago} onChange={(e) => setMembresia((p) => ({ ...p, metodo_pago: e.target.value }))} className="form-input pl-8">
-                  <option value="">— elige —</option>
-                  {PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}
-                </select>
-              </Field>
-            </div>
-          </ComboSection>
+            if (hasCliente) {
+              idx += 1;
+              sections.push(
+                <ComboSection
+                  key="cliente"
+                  label={`${idx}. Cliente nuevo`}
+                  icon={Users}
+                  status={progress?.cliente?.status ?? null}
+                  error={progress?.cliente?.error ?? null}
+                  disabled={progress?.cliente?.status === "done"}
+                >
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <Field label="Nombre" icon={User}>
+                      <input value={cliente.nombre} onChange={(e) => setCliente((p) => ({ ...p, nombre: e.target.value }))} placeholder="Ana" className="form-input pl-8" />
+                    </Field>
+                    <Field label="Apellido" icon={User}>
+                      <input value={cliente.apellido} onChange={(e) => setCliente((p) => ({ ...p, apellido: e.target.value }))} placeholder="García" className="form-input pl-8" />
+                    </Field>
+                    <Field label="Email" icon={Mail} full>
+                      <input type="email" value={cliente.email} onChange={(e) => setCliente((p) => ({ ...p, email: e.target.value }))} placeholder="ana@ejemplo.com" className="form-input pl-8" />
+                    </Field>
+                  </div>
+                </ComboSection>
+              );
+            } else {
+              // membresia+reserva: cliente existente, mostramos resolver.
+              const selectedClient = matches?.find((m) => m.id === selectedClientId) ?? null;
+              idx += 1;
+              sections.push(
+                <ComboSection
+                  key="cliente-existente"
+                  label={`${idx}. Cliente`}
+                  icon={Users}
+                  status={null}
+                  error={null}
+                  disabled={false}
+                >
+                  {loadingMatches ? (
+                    <p className="text-[12px] text-muted-foreground italic">Buscando coincidencias…</p>
+                  ) : matches && matches.length === 0 ? (
+                    <p className="text-[12px] text-destructive">
+                      No se encontró ningún cliente con "{initialClienteNombre}". Revisa el mensaje original.
+                    </p>
+                  ) : selectedClient ? (
+                    <div className="rounded-xl border border-border bg-card px-3 py-2.5 flex items-center gap-2.5">
+                      <User className="w-3.5 h-3.5 text-muted-foreground" />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[13px] font-medium text-foreground truncate">{selectedClient.nombre} {selectedClient.apellido}</div>
+                        {selectedClient.email && (
+                          <div className="text-[11px] text-muted-foreground truncate">{selectedClient.email}</div>
+                        )}
+                      </div>
+                      {matches && matches.length > 1 && (
+                        <span className="text-[10px] text-muted-foreground">+{matches.length - 1} más</span>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[12px] text-muted-foreground italic">Sin cliente seleccionado.</p>
+                  )}
+                </ComboSection>
+              );
+            }
 
-          {/* Sección 3: Reserva */}
-          <ComboSection
-            label="3. Reserva"
-            icon={CalendarDays}
-            status={progress?.reserva.status ?? null}
-            error={progress?.reserva.error ?? null}
-            disabled={progress?.reserva.status === "done"}
-          >
-            <div className="grid grid-cols-2 gap-2.5">
-              <Field label="Clase" icon={CalendarDays} full>
-                <select value={reserva.clase} onChange={(e) => setReserva((p) => ({ ...p, clase: e.target.value }))} className="form-input pl-8">
-                  <option value="">— elige —</option>
-                  {CLASSES.map((c) => <option key={c}>{c}</option>)}
-                </select>
-              </Field>
-              <Field label="Fecha" icon={Calendar}>
-                <input type="date" value={reserva.fecha} onChange={(e) => setReserva((p) => ({ ...p, fecha: e.target.value }))} className="form-input pl-8" />
-              </Field>
-              <Field label="Hora" icon={Clock}>
-                <input type="time" value={reserva.hora} onChange={(e) => setReserva((p) => ({ ...p, hora: e.target.value }))} className="form-input pl-8" />
-              </Field>
-            </div>
-          </ComboSection>
+            idx += 1;
+            sections.push(
+              <ComboSection
+                key="membresia"
+                label={`${idx}. Membresía`}
+                icon={CreditCard}
+                status={progress?.membresia?.status ?? null}
+                error={progress?.membresia?.error ?? null}
+                disabled={progress?.membresia?.status === "done"}
+              >
+                <div className="grid grid-cols-2 gap-2.5">
+                  <Field label="Paquete" icon={CreditCard}>
+                    <select value={membresia.paquete} onChange={(e) => handlePaqueteChange(e.target.value)} className="form-input pl-8">
+                      <option value="">— elige —</option>
+                      {PACKAGES.map((p) => <option key={p}>{p}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Precio MXN" icon={DollarSign}>
+                    <input type="number" value={membresia.precio} onChange={(e) => setMembresia((p) => ({ ...p, precio: e.target.value }))} placeholder="0" className="form-input pl-8" />
+                  </Field>
+                  <Field label="Método de pago" icon={CreditCard} full>
+                    <select value={membresia.metodo_pago} onChange={(e) => setMembresia((p) => ({ ...p, metodo_pago: e.target.value }))} className="form-input pl-8">
+                      <option value="">— elige —</option>
+                      {PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}
+                    </select>
+                  </Field>
+                </div>
+              </ComboSection>
+            );
+
+            if (hasReserva) {
+              idx += 1;
+              sections.push(
+                <ComboSection
+                  key="reserva"
+                  label={`${idx}. Reserva`}
+                  icon={CalendarDays}
+                  status={progress?.reserva?.status ?? null}
+                  error={progress?.reserva?.error ?? null}
+                  disabled={progress?.reserva?.status === "done"}
+                >
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <Field label="Clase" icon={CalendarDays} full>
+                      <select value={reserva.clase} onChange={(e) => setReserva((p) => ({ ...p, clase: e.target.value }))} className="form-input pl-8">
+                        <option value="">— elige —</option>
+                        {CLASSES.map((c) => <option key={c}>{c}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Fecha" icon={Calendar}>
+                      <input type="date" value={reserva.fecha} onChange={(e) => setReserva((p) => ({ ...p, fecha: e.target.value }))} className="form-input pl-8" />
+                    </Field>
+                    <Field label="Hora" icon={Clock}>
+                      <input type="time" value={reserva.hora} onChange={(e) => setReserva((p) => ({ ...p, hora: e.target.value }))} className="form-input pl-8" />
+                    </Field>
+                  </div>
+                </ComboSection>
+              );
+            }
+
+            return sections;
+          })()}
 
           {/* Error de fitune (solo en fitune_pending) */}
           {isFitunePending && action.fitune_error && (
@@ -1138,7 +1285,7 @@ function ComboSection({
 }: {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  status: ComboProgress["cliente"]["status"] | null;
+  status: ComboStepStatus | null;
   error?: string | null;
   disabled?: boolean;
   children: React.ReactNode;

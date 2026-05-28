@@ -52,14 +52,29 @@ Campos: cliente_nombre (full name como aparece en el msg), paquete, precio
 Disparadores: "te agendo", "le aparto", "reservo"
 Campos: cliente_nombre, clase, fecha, hora
 
-### "combo" — cliente NUEVO + su primera membresía + su primera reserva
-Disparadores: el mensaje mezcla las 3 cosas. Señales obligatorias:
-  - un EMAIL explícito (no se puede crear cliente sin email)
-  - mención de un PAQUETE (catálogo o raw)
-  - mención de una FECHA u HORA para reservar clase
-Si el mensaje cumple las 3, devuelve intent="combo" en vez de partirlo.
-Ejemplos: "Crear cuenta Melania Hernández melania@x.com membresía Sesión Prueba
-pago transferencia, agenda clase hoy 6 pm".
+### "combo" — varias acciones encadenadas en un solo mensaje
+
+Existen 3 variantes ("kind"). Detéctalas por las señales del mensaje:
+
+- **kind="cliente+membresia+reserva"** — cliente NUEVO + paquete + reserva.
+  Señales: EMAIL explícito + mención de PAQUETE + FECHA u HORA.
+  Ej: "Crear cuenta Melania Hernández melania@x.com membresía Sesión Prueba
+  transferencia, agenda hoy 6pm".
+
+- **kind="cliente+membresia"** — cliente NUEVO + paquete, SIN agendar.
+  Señales: EMAIL explícito + mención de PAQUETE, pero NO hay fecha ni hora
+  de reserva. Ej: "Crear cuenta Ana ana@x.com con 4 sesiones, paga
+  transferencia". Usa esta variante cuando claramente no se está agendando.
+
+- **kind="membresia+reserva"** — cliente EXISTENTE + paquete + reserva.
+  Señales: nombre referencial (sin EMAIL nuevo) + mención de PAQUETE + FECHA
+  u HORA. Ej: "Agrega 4 sesiones a Mariana López y agéndala mañana 10am" o
+  "a Renata le pongo Ilimitado y la apunto al sábado 10am".
+  En esta variante NO hay campo \`cliente\`. Solo \`cliente_nombre\` (texto crudo
+  a resolver contra la BD), igual que en membresía/reserva standalone.
+
+Si el mensaje NO encaja en ninguna de estas 3 combinaciones, NO uses combo —
+parsea como acción standalone (cliente, membresia o reserva).
 
 ## REGLAS IMPORTANTES
 
@@ -122,13 +137,39 @@ Para reserva:
   "warnings": []
 }
 
-Para combo:
+Para combo (3 variantes — ajusta \`kind\` y omite el sub-objeto que no aplique):
+
+kind="cliente+membresia+reserva":
 {
   "intent": "combo",
   "data": {
+    "kind": "cliente+membresia+reserva",
     "cliente":   { "nombre": "Melania", "apellido": "Hernández", "email": "melania@x.com" },
     "membresia": { "paquete": "Sesión Prueba", "paquete_raw": null, "precio": null, "metodo_pago": "Transferencia" },
     "reserva":   { "clase": null, "clase_raw": null, "fecha": "2026-05-27", "hora": "18:00" }
+  },
+  "warnings": []
+}
+
+kind="cliente+membresia":
+{
+  "intent": "combo",
+  "data": {
+    "kind": "cliente+membresia",
+    "cliente":   { "nombre": "Ana", "apellido": "García", "email": "ana@x.com" },
+    "membresia": { "paquete": "4 Sesiones", "paquete_raw": null, "precio": null, "metodo_pago": "Transferencia" }
+  },
+  "warnings": []
+}
+
+kind="membresia+reserva":
+{
+  "intent": "combo",
+  "data": {
+    "kind": "membresia+reserva",
+    "cliente_nombre": "Mariana López",
+    "membresia": { "paquete": "4 Sesiones", "paquete_raw": null, "precio": null, "metodo_pago": "Transferencia" },
+    "reserva":   { "clase": null, "clase_raw": null, "fecha": "2026-05-28", "hora": "10:00" }
   },
   "warnings": []
 }
@@ -393,6 +434,40 @@ function applyDefaultPrice(parsed: ParsedAction): void {
  * Cada helper devuelve warnings que acumulamos en `parsed.warnings`. Esto
  * mantiene un solo array de warnings visible en la card combo.
  */
+/**
+ * Saneador del `kind` que Gemini devuelve. Si no vino o es desconocido,
+ * lo inferimos de los datos: presencia de email + reserva define la variante.
+ * El backend depende de `kind` para ramificar — sin esto, una respuesta
+ * sucia del LLM rompería el flow.
+ */
+function ensureComboKind(parsed: ParsedAction): void {
+  if (parsed.type !== "combo") return;
+  const data = parsed.data as Record<string, unknown>;
+  const validKinds = [
+    "cliente+membresia",
+    "membresia+reserva",
+    "cliente+membresia+reserva",
+  ];
+  if (typeof data.kind === "string" && validKinds.includes(data.kind)) {
+    return; // ya viene bien
+  }
+  const cliente = data.cliente as { email?: string | null } | undefined;
+  const tieneCliente = Boolean(cliente?.email);
+  const reserva = data.reserva as { fecha?: string | null; hora?: string | null } | undefined;
+  const tieneReserva = Boolean(reserva && (reserva.fecha || reserva.hora));
+
+  let inferred = "cliente+membresia+reserva"; // caso histórico (default seguro)
+  if (tieneCliente && !tieneReserva) inferred = "cliente+membresia";
+  else if (!tieneCliente && tieneReserva) inferred = "membresia+reserva";
+  else if (tieneCliente && tieneReserva) inferred = "cliente+membresia+reserva";
+
+  data.kind = inferred;
+  parsed.warnings = [
+    ...(parsed.warnings ?? []),
+    `kind inferido (${inferred}) — Gemini lo omitió`,
+  ];
+}
+
 function applyComboPostProcessing(parsed: ParsedAction): void {
   if (parsed.type !== "combo") return;
   const data = parsed.data as {
@@ -468,8 +543,10 @@ ${rawMessage}
 
       // Post-procesamiento de combos: aplica defaults de precio + clase + hora
       // a las sub-secciones membresia y reserva, igual que se haría si vinieran
-      // como acciones standalone.
+      // como acciones standalone. Antes, sanea el `kind` por si Gemini lo
+      // omitió — inferimos por presencia de email + reserva.
       if (parsed.type === "combo") {
+        ensureComboKind(parsed);
         applyComboPostProcessing(parsed);
       }
     }
