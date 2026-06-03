@@ -116,6 +116,13 @@ export interface ParseResult {
   rawMessage: string;
   channel: Channel;
   rawResponse?: string; // para debug
+  /**
+   * Transcripción literal devuelta por Gemini cuando el input fue una nota
+   * de voz. Para inputs de texto siempre es null. El webhook la guarda en
+   * `raw_message` para que el resto del flow (UI, retry, etc) la trate como
+   * si fuera un mensaje normal.
+   */
+  transcript?: string | null;
 }
 
 /**
@@ -154,6 +161,12 @@ export interface PendingActionRow {
   confirm_payload: Record<string, unknown> | null;
   /** Solo presente cuando type='combo'. NULL para los otros types. */
   combo_progress: ComboProgress | null;
+  /**
+   * true cuando el mensaje original fue una nota de voz de WhatsApp.
+   * `raw_message` contiene la transcripción que devolvió Gemini. La UI usa
+   * este flag para pintar un indicador "🎤 Nota de voz" arriba del card.
+   */
+  is_voice_note: boolean;
 }
 
 /**

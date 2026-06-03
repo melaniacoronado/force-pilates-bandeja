@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { parseMessage } from "@/lib/parser";
+import { parseMessage, parseAudioMessage } from "@/lib/parser";
+import { downloadWhatsAppMedia } from "@/lib/whatsapp/media";
 import { createServiceClient } from "@/lib/supabase/server";
 import { sendPushToFatima, buildPushBody } from "@/lib/push";
+import type { ParseResult } from "@/lib/types";
 
 /**
  * GET — handshake de Meta para verificar el webhook.
@@ -71,17 +73,52 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
       console.log("[webhook] messages in change:", messages.length);
 
       for (const msg of messages) {
-        if (msg.type !== "text") {
-          console.log("[webhook] skipping non-text message:", msg.type);
+        if (msg.type !== "text" && msg.type !== "audio") {
+          console.log("[webhook] skipping unsupported message type:", msg.type);
           continue;
         }
-        const text = msg.text?.body ?? "";
-        if (!text.trim()) continue;
 
-        console.log("[webhook] parsing message:", text.slice(0, 80));
+        // Para text: usamos el body directo.
+        // Para audio: bajamos la media, llamamos a Gemini multimodal y dejamos
+        // que la transcripción funja como raw_message. El handler comparte
+        // todo el resto del flow (insert, push, fallback de errores).
+        const isVoice = msg.type === "audio";
+        let result: ParseResult;
+        let rawMessageForInsert: string;
 
         try {
-          const result = await parseMessage(text, "whatsapp");
+          if (isVoice) {
+            const mediaId = msg.audio?.id;
+            if (!mediaId) {
+              console.warn("[webhook] audio msg sin id, skipping:", msg.id);
+              continue;
+            }
+            console.log("[webhook] downloading voice note:", mediaId);
+            const media = await downloadWhatsAppMedia(mediaId);
+            console.log(
+              "[webhook] voice note bytes:",
+              media.sizeBytes,
+              "mime:",
+              media.mimeType
+            );
+            result = await parseAudioMessage(
+              media.buffer,
+              media.mimeType,
+              "whatsapp"
+            );
+            rawMessageForInsert = result.rawMessage;
+            console.log(
+              "[webhook] transcript:",
+              (result.transcript ?? "").slice(0, 120)
+            );
+          } else {
+            const text = msg.text?.body ?? "";
+            if (!text.trim()) continue;
+            console.log("[webhook] parsing message:", text.slice(0, 80));
+            result = await parseMessage(text, "whatsapp");
+            rawMessageForInsert = text;
+          }
+
           console.log("[webhook] parser intent:", result.intent);
 
           if (result.intent === "unknown" || !result.parsed) {
@@ -93,12 +130,19 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
                 {
                   type: "cliente",
                   channel: "whatsapp",
-                  raw_message: text,
+                  raw_message: rawMessageForInsert,
                   parsed_data: { rawResponse: result.rawResponse },
-                  warnings: ["intent no reconocido"],
+                  warnings: [
+                    isVoice
+                      ? "Nota de voz no parseada — revisa la transcripción"
+                      : "intent no reconocido",
+                  ],
                   status: "error",
-                  fitune_error: "Parser no detectó intent",
+                  fitune_error: isVoice
+                    ? "Parser no detectó intent en la nota de voz"
+                    : "Parser no detectó intent",
                   whatsapp_message_id: msg.id,
+                  is_voice_note: isVoice,
                 },
                 { onConflict: "whatsapp_message_id", ignoreDuplicates: true }
               )
@@ -119,11 +163,12 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
               {
                 type: result.parsed.type,
                 channel: "whatsapp",
-                raw_message: text,
+                raw_message: rawMessageForInsert,
                 parsed_data: result.parsed.data,
                 warnings: result.parsed.warnings,
                 status: "pending",
                 whatsapp_message_id: msg.id,
+                is_voice_note: isVoice,
               },
               { onConflict: "whatsapp_message_id", ignoreDuplicates: true }
             )
@@ -151,13 +196,20 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
           }
         } catch (err) {
           // Llegamos acá si parseMessage agotó sus 3 retries y todavía falla,
-          // o si el insert reventó. Insertamos un row de fallback para que
-          // Fátima vea que llegó un mensaje aunque no se haya parseado.
-          // El upsert por msg.id evita duplicar si Meta reintenta.
+          // si el download del audio reventó, o si el insert reventó. Insertamos
+          // un row de fallback para que Fátima vea que llegó un mensaje aunque
+          // no se haya parseado. El upsert por msg.id evita duplicar si Meta
+          // reintenta.
           console.error("[webhook] parser/insert exception:", err);
 
           const errMsg =
             err instanceof Error ? err.message : "Error desconocido";
+
+          // Para audio fallido, ponemos un placeholder legible en raw_message
+          // — sino quedaría vacío y el card no muestra nada.
+          const fallbackRaw = isVoice
+            ? "(nota de voz no procesada)"
+            : msg.text?.body ?? "";
 
           const { data: fallbackRow, error: fallbackErr } = await supabase
             .from("pending_actions")
@@ -165,12 +217,17 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
               {
                 type: "cliente",
                 channel: "whatsapp",
-                raw_message: text,
+                raw_message: fallbackRaw,
                 parsed_data: {},
-                warnings: ["Parser no disponible — procesa manualmente"],
+                warnings: [
+                  isVoice
+                    ? "Nota de voz no procesada — pídela por texto"
+                    : "Parser no disponible — procesa manualmente",
+                ],
                 status: "error",
                 fitune_error: `Parser temporalmente no disponible: ${errMsg.slice(0, 200)}`,
                 whatsapp_message_id: msg.id,
+                is_voice_note: isVoice,
               },
               { onConflict: "whatsapp_message_id", ignoreDuplicates: true }
             )
@@ -187,7 +244,7 @@ async function processPayload(payload: WhatsAppWebhookPayload) {
             // También avisar por push para que Fátima sepa que hay algo que revisar
             try {
               await sendPushToFatima({
-                title: "Mensaje sin procesar",
+                title: isVoice ? "Nota de voz sin procesar" : "Mensaje sin procesar",
                 body: "El parser falló — revisa la bandeja",
                 actionId: fallbackRow.id,
               });
@@ -245,6 +302,14 @@ interface WhatsAppWebhookPayload {
           timestamp: string;
           type: string;
           text?: { body: string };
+          audio?: {
+            id: string;
+            mime_type: string;
+            // voice: true para push-to-talk; false para archivo audio adjunto.
+            // Tratamos ambos igual.
+            voice?: boolean;
+            sha256?: string;
+          };
         }>;
       };
       field: string;

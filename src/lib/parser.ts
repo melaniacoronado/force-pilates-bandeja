@@ -102,6 +102,19 @@ parsea como acción standalone (cliente, membresia o reserva).
 6. **Si el mensaje no encaja en ningún intent**, devuelve:
    { "intent": "unknown", "reason": "..." }
 
+## INPUT DE AUDIO (notas de voz)
+
+Si el input es un AUDIO (no texto), primero transcríbelo mentalmente al
+español, luego aplica las mismas reglas de arriba para extraer el JSON.
+
+Cuando el input sea audio, AÑADE en el JSON top-level un campo
+\`transcript\` (string) con la transcripción LITERAL de lo que dijo la
+persona — sin reescribir ni resumir. Si no hubo voz inteligible, deja
+\`transcript: null\` y devuelve intent="unknown" con reason explicando que
+el audio no era inteligible.
+
+Para inputs de texto, NO incluyas el campo \`transcript\` (o ponlo null).
+
 ## FORMATO DE SALIDA (estricto)
 
 Para cliente:
@@ -222,16 +235,29 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
+ * Tipo de input para Gemini: o un string (texto plano) o un array de parts
+ * (cuando hay audio inline). Usamos `unknown` interno para no acoplar al
+ * tipo exacto del SDK.
+ */
+type GeminiInput = string | unknown[];
+
+/**
  * Llama a Gemini con hasta 3 intentos, backoff exponencial 1s/2s/4s.
  * Solo reintenta errores transitorios — los permanentes los relanza inmediato.
+ *
+ * Acepta tanto string (texto) como array de parts (audio inline + texto).
  */
-async function generateWithRetry(userPrompt: string): Promise<string> {
+async function generateWithRetry(input: GeminiInput): Promise<string> {
   const delays = [1000, 2000, 4000];
   let lastErr: unknown;
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const result = await model.generateContent(userPrompt);
+      // El SDK acepta string | Content[] en generateContent. Cuando input es
+      // string es text-only; cuando es array, son parts (inline data + text).
+      const result = await model.generateContent(
+        input as Parameters<typeof model.generateContent>[0]
+      );
       if (attempt > 0) {
         console.log(`[parser] OK en intento ${attempt + 1}`);
       }
@@ -491,29 +517,31 @@ function applyComboPostProcessing(parsed: ParsedAction): void {
   }
 }
 
-export async function parseMessage(
-  rawMessage: string,
-  channel: Channel,
-  // OJO: usar getMexicoToday() — `toISOString().slice(0,10)` da fecha UTC,
-  // que en Vercel (UTC) rueda al día siguiente desde las 18:00 MX y mueve
-  // "mañana" un día. Ver src/lib/dates.ts.
-  todayISO: string = getMexicoToday()
-): Promise<ParseResult> {
-  const userPrompt = `Fecha actual: ${todayISO}
-Canal: ${channel}
-
-Mensaje a parsear:
-"""
-${rawMessage}
-"""`;
-
-  const rawText = await generateWithRetry(userPrompt);
-
+/**
+ * Toma la respuesta cruda de Gemini, la deserializa y aplica todo el
+ * post-procesamiento (alias de paquete, precio default, clase por día,
+ * snap de hora, kind del combo). Compartido entre el flow de texto y el
+ * de audio para que ambos generen el mismo shape.
+ *
+ * Devuelve `intent`, `parsed` y el `transcript` (solo presente cuando el
+ * input original fue audio — Gemini incluye ese campo top-level).
+ */
+function parseGeminiResponse(rawText: string): {
+  intent: ParseResult["intent"];
+  parsed: ParsedAction | null;
+  transcript: string | null;
+} {
   let parsed: ParsedAction | null = null;
   let intent: ParseResult["intent"] = "unknown";
+  let transcript: string | null = null;
 
   try {
     const obj = JSON.parse(rawText);
+
+    if (typeof obj.transcript === "string" && obj.transcript.trim()) {
+      transcript = obj.transcript.trim();
+    }
+
     if (
       obj.intent === "cliente" ||
       obj.intent === "membresia" ||
@@ -554,11 +582,93 @@ ${rawMessage}
     console.error("Parser JSON error:", err, "raw:", rawText);
   }
 
+  return { intent, parsed, transcript };
+}
+
+export async function parseMessage(
+  rawMessage: string,
+  channel: Channel,
+  // OJO: usar getMexicoToday() — `toISOString().slice(0,10)` da fecha UTC,
+  // que en Vercel (UTC) rueda al día siguiente desde las 18:00 MX y mueve
+  // "mañana" un día. Ver src/lib/dates.ts.
+  todayISO: string = getMexicoToday()
+): Promise<ParseResult> {
+  const userPrompt = `Fecha actual: ${todayISO}
+Canal: ${channel}
+
+Mensaje a parsear:
+"""
+${rawMessage}
+"""`;
+
+  const rawText = await generateWithRetry(userPrompt);
+  const { intent, parsed, transcript } = parseGeminiResponse(rawText);
+
   return {
     intent,
     parsed,
     rawMessage,
     channel,
     rawResponse: rawText,
+    transcript,
+  };
+}
+
+/**
+ * Variante de `parseMessage` para notas de voz. Manda el audio inline a
+ * Gemini multimodal y le pide transcribir + parsear en una sola llamada.
+ *
+ * Gemini 2.5 Flash acepta audio nativo vía `inlineData`. Mime types
+ * soportados incluyen audio/ogg (formato de WhatsApp voice notes),
+ * audio/mpeg, audio/wav, audio/mp4. WhatsApp manda voice notes como
+ * audio/ogg; codecs=opus — Gemini lo digiere directamente.
+ *
+ * Devuelve el mismo shape que parseMessage pero con:
+ *  - `rawMessage` = la transcripción literal (lo que el resto del flow va
+ *    a guardar en la columna raw_message de pending_actions).
+ *  - `transcript` = misma transcripción (para que el caller no tenga que
+ *    distinguir de dónde vino).
+ *
+ * Si Gemini no pudo transcribir (audio ininteligible), `rawMessage` queda
+ * vacío y `intent` viene como "unknown". El webhook decide qué hacer.
+ */
+export async function parseAudioMessage(
+  audio: Buffer,
+  mimeType: string,
+  channel: Channel,
+  todayISO: string = getMexicoToday()
+): Promise<ParseResult> {
+  const userPromptText = `Fecha actual: ${todayISO}
+Canal: ${channel}
+
+El input es una NOTA DE VOZ. Transcríbela y parseála siguiendo las reglas
+del sistema. Devuelve un único JSON con \`transcript\` (string literal) y
+los campos normales del intent.`;
+
+  // El SDK acepta un array de parts en generateContent. inlineData requiere
+  // data en base64 — convertimos el Buffer directamente.
+  const parts = [
+    {
+      inlineData: {
+        mimeType,
+        data: audio.toString("base64"),
+      },
+    },
+    { text: userPromptText },
+  ];
+
+  const rawText = await generateWithRetry(parts);
+  const { intent, parsed, transcript } = parseGeminiResponse(rawText);
+
+  return {
+    intent,
+    parsed,
+    // rawMessage = transcripción cuando el origen es audio. Si no hubo
+    // transcripción, dejamos un placeholder para que la UI pueda mostrar
+    // algo legible aun en error.
+    rawMessage: transcript ?? "(audio sin transcripción)",
+    channel,
+    rawResponse: rawText,
+    transcript,
   };
 }

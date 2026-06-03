@@ -19,6 +19,7 @@ import {
   Calendar,
   MessageSquareQuote,
   ChevronRight,
+  Mic,
 } from "lucide-react";
 import {
   CLASSES,
@@ -255,12 +256,20 @@ export function ActionCard({ action, highlighted = false }: Props) {
       {/* ── Body ──────────────────────────────────────── */}
       <div className="px-4 py-4 space-y-4">
 
-        {/* Raw message */}
-        <div className="flex gap-2.5">
-          <MessageSquareQuote className="w-4 h-4 text-muted-foreground/50 shrink-0 mt-0.5" />
-          <p className="text-[13px] text-muted-foreground leading-relaxed italic">
-            &ldquo;{action.raw_message}&rdquo;
-          </p>
+        {/* Raw message (con indicador si vino de nota de voz) */}
+        <div className="space-y-1.5">
+          {action.is_voice_note && (
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-primary/80">
+              <Mic className="w-3 h-3" />
+              <span>Nota de voz · transcripción</span>
+            </div>
+          )}
+          <div className="flex gap-2.5">
+            <MessageSquareQuote className="w-4 h-4 text-muted-foreground/50 shrink-0 mt-0.5" />
+            <p className="text-[13px] text-muted-foreground leading-relaxed italic">
+              &ldquo;{action.raw_message}&rdquo;
+            </p>
+          </div>
         </div>
 
         {/* Warnings */}
@@ -690,9 +699,17 @@ function RetryCard({
 
       {/* Body */}
       <div className="px-4 py-4 space-y-3">
-        <div className="flex gap-2.5">
-          <MessageSquareQuote className="w-4 h-4 text-muted-foreground/50 shrink-0 mt-0.5" />
-          <p className="text-[13px] text-muted-foreground leading-relaxed italic">&ldquo;{action.raw_message}&rdquo;</p>
+        <div className="space-y-1.5">
+          {action.is_voice_note && (
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-primary/80">
+              <Mic className="w-3 h-3" />
+              <span>Nota de voz · transcripción</span>
+            </div>
+          )}
+          <div className="flex gap-2.5">
+            <MessageSquareQuote className="w-4 h-4 text-muted-foreground/50 shrink-0 mt-0.5" />
+            <p className="text-[13px] text-muted-foreground leading-relaxed italic">&ldquo;{action.raw_message}&rdquo;</p>
+          </div>
         </div>
 
         <div className="flex items-start gap-2.5 bg-destructive/8 dark:bg-destructive/10 border border-destructive/20 rounded-xl p-3">
@@ -1079,12 +1096,20 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
 
         {/* Body */}
         <div className="px-4 py-4 space-y-4">
-          {/* Raw message */}
-          <div className="flex gap-2.5">
-            <MessageSquareQuote className="w-4 h-4 text-muted-foreground/50 shrink-0 mt-0.5" />
-            <p className="text-[13px] text-muted-foreground leading-relaxed italic">
-              &ldquo;{action.raw_message}&rdquo;
-            </p>
+          {/* Raw message (con indicador si vino de nota de voz) */}
+          <div className="space-y-1.5">
+            {action.is_voice_note && (
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-primary/80">
+                <Mic className="w-3 h-3" />
+                <span>Nota de voz · transcripción</span>
+              </div>
+            )}
+            <div className="flex gap-2.5">
+              <MessageSquareQuote className="w-4 h-4 text-muted-foreground/50 shrink-0 mt-0.5" />
+              <p className="text-[13px] text-muted-foreground leading-relaxed italic">
+                &ldquo;{action.raw_message}&rdquo;
+              </p>
+            </div>
           </div>
 
           {/* Warnings */}
