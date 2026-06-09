@@ -82,22 +82,51 @@ function rowsToCsv(headers: string[], rows: Record<string, string>[]): string {
  */
 async function selectDateRange(page: Page, label: string): Promise<boolean> {
   try {
-    const triggerRe = new RegExp(
-      `^\\s*(${KNOWN_RANGES.map(escapeRe).join("|")})\\s*$`,
-      "i"
-    );
-    const trigger = page
-      .locator('button, [role="button"], [role="combobox"], [aria-haspopup]')
-      .filter({ hasText: triggerRe })
-      .first();
+    // El trigger del filtro en FitTune (Vue) es <a id="toggle-ranges">
+    // (confirmado por Mel en DevTools). Está en el documento PRINCIPAL — el grid
+    // sí vive en el iframe de Metabase, pero el filtro de fecha no.
+    let opened = false;
+    const toggle = page.locator("#toggle-ranges");
+    try {
+      await toggle.first().waitFor({ state: "visible", timeout: 12_000 });
+      await toggle.first().click({ timeout: 6_000 });
+      opened = true;
+      console.log("[fitune:export] trigger #toggle-ranges clickeado");
+    } catch {
+      // Fallback por texto exacto del rango (ahora incluye <a>).
+      opened = await page.evaluate((ranges: string[]) => {
+        const norm = (s: string) =>
+          s
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+            .trim();
+        const set = new Set(ranges.map(norm));
+        const cands = Array.from(
+          document.querySelectorAll(
+            'a, button, [role="button"], [role="combobox"], [aria-haspopup], div, span, input'
+          )
+        ).filter((el) => {
+          const he = el as HTMLElement;
+          const tx = he.textContent || "";
+          return he.offsetParent !== null && tx.length < 40 && set.has(norm(tx));
+        });
+        cands.sort((a, b) => a.children.length - b.children.length);
+        const el = cands[0] as HTMLElement | undefined;
+        if (el) {
+          el.click();
+          return true;
+        }
+        return false;
+      }, KNOWN_RANGES);
+    }
 
-    if ((await trigger.count()) === 0) {
+    if (!opened) {
       console.warn("[fitune:export] no encontré el trigger del filtro de fecha");
       return false;
     }
-
-    await trigger.click({ timeout: 6_000 });
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(700);
 
     const clicked = await page.evaluate((target: string) => {
       const norm = (s: string) =>
@@ -130,10 +159,9 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
 
     if (clicked) {
       console.log(`[fitune:export] filtro de fecha → "${label}"`);
-      await page.waitForTimeout(1_500);
-      await page
-        .waitForLoadState("networkidle", { timeout: 10_000 })
-        .catch(() => undefined);
+      // El grid se re-renderiza en el iframe; ese wait lo cubre la función
+      // principal (poll de frames). Aquí solo un settle corto.
+      await page.waitForTimeout(1_000);
     } else {
       console.warn(
         `[fitune:export] no pude clickear la opción "${label}"; dejo el filtro actual`
@@ -452,32 +480,46 @@ export async function fetchClientsCsvFromFitune(
     await page
       .getByText("Detalles de contacto", { exact: false })
       .first()
-      .waitFor({ state: "visible", timeout: 45_000 })
+      .waitFor({ state: "visible", timeout: 30_000 })
       .catch(() =>
-        console.warn("[fitune:export] heading del reporte no apareció en 45s")
+        console.warn("[fitune:export] heading del reporte no apareció en 30s")
       );
-    await page
-      .waitForLoadState("networkidle", { timeout: 15_000 })
-      .catch(() => undefined);
+    // NO esperamos networkidle: el iframe de Metabase mantiene la red ocupada y
+    // nunca llega a idle (desperdiciaría presupuesto). Un settle corto basta.
+    await page.waitForTimeout(1_500);
 
-    // Seleccionar el rango de fecha.
+    // Seleccionar el rango LO ANTES posible: el filtro (#toggle-ranges) está en
+    // el shell de FitTune (carga rápido) y al cambiarlo el iframe de Metabase
+    // carga UNA sola vez con el rango correcto → ahorra presupuesto.
     await selectDateRange(page, range);
 
-    // El reporte es un Metabase embebido (visualization-root / dashcard /
-    // CardVisualization) — pesado y lento en Browserbase. Esperar a que aparezca
-    // el grid antes de scrapear (hasta 60s).
-    // Budget ajustado: Vercel Hobby mata la función a los 60s y ya gastamos
-    // ~15s en crear la sesión de Browserbase + navegar. Esperamos el grid hasta
-    // 38s; el resto del presupuesto es para el scrape.
-    await page
-      .waitForSelector(
-        '[data-testid="table-root"], [role="gridcell"][data-column-id]',
-        { timeout: 38_000 }
-      )
-      .then(() => console.log("[fitune:export] grid (table-root) detectado"))
-      .catch(() =>
-        console.warn("[fitune:export] grid no apareció en 38s; intento scrape igual")
+    // El grid (tabla) vive DENTRO del iframe de Metabase
+    // (fitune.metabaseapp.com/embed/dashboard/...). Esperamos a que aparezca en
+    // ALGÚN frame, hasta 38s (Vercel Hobby corta a 60s, ya gastamos ~15s).
+    {
+      const deadline = Date.now() + 38_000;
+      let found = false;
+      while (Date.now() < deadline && !found) {
+        for (const f of page.frames()) {
+          const n = await f
+            .locator(
+              '[data-testid="table-root"], [role="gridcell"][data-column-id]'
+            )
+            .count()
+            .catch(() => 0);
+          if (n > 0) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) await page.waitForTimeout(2_000);
+      }
+      console.log(
+        found
+          ? "[fitune:export] grid detectado en iframe de Metabase"
+          : "[fitune:export] grid NO apareció en 38s; intento scrape igual"
       );
+    }
 
     // Scrapear con reintentos: el reporte es un SPA pesado que en Browserbase
     // puede tardar 30-60s en hidratar. Reintentamos hasta ~75s, scrapeando en
@@ -500,20 +542,28 @@ export async function fetchClientsCsvFromFitune(
             JSON.stringify(row);
           byEmail.set(key, row);
         }
-        // Scroll del contenedor del grid (scroll propio, no window) por si hay
-        // virtualización vertical con muchas filas.
-        const grew = await page.evaluate(() => {
-          const sc = document.querySelector(
-            '[data-testid="table-scroll-container"]'
-          ) as HTMLElement | null;
-          if (sc) {
-            const before = sc.scrollTop;
-            sc.scrollTop = sc.scrollHeight;
-            return sc.scrollTop > before;
+        // Scroll del contenedor del grid (vive en el iframe de Metabase, scroll
+        // propio) por si hay virtualización vertical con muchas filas.
+        let grew = false;
+        for (const f of page.frames()) {
+          const did = await f
+            .evaluate(() => {
+              const sc = document.querySelector(
+                '[data-testid="table-scroll-container"]'
+              ) as HTMLElement | null;
+              if (sc) {
+                const before = sc.scrollTop;
+                sc.scrollTop = sc.scrollHeight;
+                return sc.scrollTop > before;
+              }
+              return false;
+            })
+            .catch(() => false);
+          if (did) {
+            grew = true;
+            break;
           }
-          window.scrollBy(0, 2000);
-          return false;
-        });
+        }
         await page.waitForTimeout(900);
         const count = await page
           .locator('[role="row"][data-dataset-index], table tbody tr')
