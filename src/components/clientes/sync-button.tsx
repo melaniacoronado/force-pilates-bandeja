@@ -73,7 +73,9 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
     : lastSync;
 
   let label = "Nunca sincronizado";
-  if (effective?.status === "error") {
+  if (effective?.status === "running") {
+    label = "Sincronizando…";
+  } else if (effective?.status === "error") {
     label = "Última sync falló";
   } else if (effective?.finished_at) {
     const ago = formatDistanceToNow(new Date(effective.finished_at), {

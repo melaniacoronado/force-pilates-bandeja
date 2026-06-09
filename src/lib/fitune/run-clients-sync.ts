@@ -34,6 +34,19 @@ export async function runClientsSync(
   const supabase = createServiceClient();
 
   // Abrir la bitácora.
+  // Limpiar corridas viejas atascadas en 'running' (función muerta por timeout
+  // de Vercel antes de poder cerrarlas). Las marcamos como error para que no
+  // queden colgadas y la UI no muestre un estado falso.
+  await supabase
+    .from("sync_runs")
+    .update({
+      status: "error",
+      detail: "Interrumpido (probable timeout de Vercel).",
+      finished_at: new Date().toISOString(),
+    })
+    .eq("kind", "clients")
+    .eq("status", "running");
+
   const { data: run, error: insErr } = await supabase
     .from("sync_runs")
     .insert({ kind: "clients", trigger, status: "running" })
@@ -57,7 +70,26 @@ export async function runClientsSync(
       (trigger === "manual" ? "Hoy" : "Ayer");
 
     console.log(`[sync] (${trigger}) descargando CSV de FitTune (rango="${range}")...`);
-    const csv = await fetchClientsCsvFromFitune({ range });
+    // Deadline interno: si el reporte de Metabase tarda demasiado, abortamos
+    // ANTES de que Vercel mate la función (60s en Hobby) para poder marcar la
+    // corrida como error y no dejarla colgada en 'running'.
+    const DEADLINE_MS = 48_000;
+    const csv = await Promise.race([
+      fetchClientsCsvFromFitune({ range }),
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () =>
+            reject(
+              new Error(
+                "Tiempo agotado (~48s): el reporte de Metabase tardó demasiado en " +
+                  "cargar dentro de Browserbase. En Vercel Hobby el límite es 60s. " +
+                  "Considera Vercel Pro (300s) o reducir el rango."
+              )
+            ),
+          DEADLINE_MS
+        )
+      ),
+    ]);
 
     console.log("[sync] parseando + upserting...");
     const res = await syncClientsFromCsv(csv);

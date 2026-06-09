@@ -185,6 +185,7 @@ export interface ClienteListItem {
   paquete_activo: Package | null;
   sesiones_restantes: number | null;
   paquete_vence: string | null; // ISO date
+  created_at: string | null; // fecha en que se agregó el cliente
 }
 
 /** Fila completa de `memberships` para historial. */

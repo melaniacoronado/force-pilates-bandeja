@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
-import { Search, X, Users as UsersIcon, Sparkles, AlertTriangle } from "lucide-react";
+import { Search, X, Users as UsersIcon, Sparkles, AlertTriangle, ArrowUpDown } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ClienteCard } from "@/components/clientes/cliente-card";
 import { SyncButton, type LastSyncInfo } from "@/components/clientes/sync-button";
@@ -23,6 +23,14 @@ const FILTERS: { key: Filter; label: string; shortLabel: string }[] = [
   { key: "sin_paquete",  label: "Sin paquete",  shortLabel: "Sin paq." },
 ];
 
+type Sort = "nombre" | "reciente" | "antiguo";
+
+const SORTS: { key: Sort; label: string }[] = [
+  { key: "nombre",   label: "Nombre" },
+  { key: "reciente", label: "Recién agregados" },
+  { key: "antiguo",  label: "Más antiguos" },
+];
+
 const SOON_DAYS = 7;
 
 function daysUntil(iso: string | null): number | null {
@@ -40,6 +48,7 @@ function daysUntil(iso: string | null): number | null {
 export function ClientesClient({ initialClientes, lastSync }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("nombre");
 
   // Counts por categoría — siempre sobre la lista completa (no afectados por search).
   const counts = useMemo(() => {
@@ -58,7 +67,7 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return initialClientes.filter((c) => {
+    const list = initialClientes.filter((c) => {
       // Filtro de búsqueda primero
       if (q) {
         const full = `${c.nombre} ${c.apellido}`.toLowerCase();
@@ -75,7 +84,20 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
       }
       return true;
     });
-  }, [initialClientes, query, filter]);
+
+    // Orden
+    if (sort === "nombre") {
+      return [...list].sort((a, b) =>
+        `${a.nombre} ${a.apellido}`.localeCompare(`${b.nombre} ${b.apellido}`, "es")
+      );
+    }
+    // Por fecha de agregado (created_at). Sin fecha → al final.
+    const ts = (c: ClienteListItem) =>
+      c.created_at ? new Date(c.created_at).getTime() : 0;
+    return [...list].sort((a, b) =>
+      sort === "reciente" ? ts(b) - ts(a) : ts(a) - ts(b)
+    );
+  }, [initialClientes, query, filter, sort]);
 
   return (
     <div className="min-h-screen bg-background">
@@ -178,6 +200,31 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
               );
             })}
           </nav>
+
+          {/* Orden */}
+          <div className="flex items-center gap-1.5 mt-2 overflow-x-auto no-scrollbar -mx-1 px-1">
+            <span className="shrink-0 inline-flex items-center gap-1 text-[11.5px] font-semibold text-muted-foreground/80 pr-0.5">
+              <ArrowUpDown className="w-[13px] h-[13px]" />
+              Ordenar
+            </span>
+            {SORTS.map((s) => {
+              const isActive = sort === s.key;
+              return (
+                <button
+                  key={s.key}
+                  onClick={() => setSort(s.key)}
+                  className={cn(
+                    "shrink-0 px-2.5 py-1 rounded-full text-[12px] font-semibold transition-all duration-150",
+                    isActive
+                      ? "bg-foreground text-background shadow-sm"
+                      : "bg-card border border-border text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* ── LISTA ──────────────────────────────────────────────── */}

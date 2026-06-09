@@ -20,7 +20,7 @@ export default async function ClientesPage() {
   const { data, error } = await supabase
     .from("clients_with_active_package")
     .select(
-      "id, nombre, apellido, email, fitune_id, membership_id, paquete_activo, sesiones_restantes, paquete_vence"
+      "id, nombre, apellido, email, fitune_id, membership_id, paquete_activo, sesiones_restantes, paquete_vence, created_at"
     )
     .order("nombre", { ascending: true });
 
