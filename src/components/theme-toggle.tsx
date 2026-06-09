@@ -21,7 +21,11 @@ export function ThemeToggle() {
     const next = !isDark;
     setIsDark(next);
     document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem("theme", next ? "dark" : "light");
+    const value = next ? "dark" : "light";
+    localStorage.setItem("theme", value);
+    // Cookie para que el SERVIDOR renderice la clase `dark` en <html> y React
+    // no la borre al re-renderizar (refresh / navegación). 1 año.
+    document.cookie = `theme=${value}; path=/; max-age=31536000; SameSite=Lax`;
   }
 
   // Placeholder del mismo tamaño durante SSR para no causar layout shift.

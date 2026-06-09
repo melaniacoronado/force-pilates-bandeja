@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
+import { cookies } from "next/headers";
 import { Toaster } from "sonner";
 import { BottomNav } from "@/components/bottom-nav";
 import "./globals.css";
@@ -55,12 +56,20 @@ export const viewport: Viewport = {
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  // Fuente de verdad del tema = cookie. Renderizamos la clase `dark` desde el
+  // servidor para que React la incluya en su render y NO la borre al
+  // re-renderizar (refresh / navegación), y para evitar el flash.
+  const theme = cookies().get("theme")?.value;
+  const htmlClass = `${plusJakarta.variable}${theme === "dark" ? " dark" : ""}`;
+
   return (
-    <html lang="es" className={plusJakarta.variable}>
+    <html lang="es" className={htmlClass} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.classList.add('dark')}}catch(e){}})()`,
+            // Fallback para la PRIMERA visita (sin cookie aún): respeta la
+            // preferencia del sistema. Si hay cookie, el server ya puso la clase.
+            __html: `(function(){try{var m=document.cookie.match(/(?:^|; )theme=(dark|light)/);var ls=localStorage.getItem('theme');var t=m?m[1]:ls;if(!m&&(ls==='dark'||ls==='light')){document.cookie='theme='+ls+'; path=/; max-age=31536000; SameSite=Lax'}if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.classList.add('dark')}else if(t==='light'){document.documentElement.classList.remove('dark')}}catch(e){}})()`,
           }}
         />
       </head>

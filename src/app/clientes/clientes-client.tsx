@@ -23,12 +23,11 @@ const FILTERS: { key: Filter; label: string; shortLabel: string }[] = [
   { key: "sin_paquete",  label: "Sin paquete",  shortLabel: "Sin paq." },
 ];
 
-type Sort = "nombre" | "reciente" | "antiguo";
+type Sort = "nombre" | "reciente";
 
 const SORTS: { key: Sort; label: string }[] = [
   { key: "nombre",   label: "Nombre" },
   { key: "reciente", label: "Recién agregados" },
-  { key: "antiguo",  label: "Más antiguos" },
 ];
 
 const SOON_DAYS = 7;
@@ -48,7 +47,7 @@ function daysUntil(iso: string | null): number | null {
 export function ClientesClient({ initialClientes, lastSync }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [sort, setSort] = useState<Sort>("nombre");
+  const [sort, setSort] = useState<Sort>("reciente");
 
   // Counts por categoría — siempre sobre la lista completa (no afectados por search).
   const counts = useMemo(() => {
@@ -91,12 +90,10 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
         `${a.nombre} ${a.apellido}`.localeCompare(`${b.nombre} ${b.apellido}`, "es")
       );
     }
-    // Por fecha de agregado (created_at). Sin fecha → al final.
+    // Recién agregados (created_at desc). Sin fecha → al final.
     const ts = (c: ClienteListItem) =>
       c.created_at ? new Date(c.created_at).getTime() : 0;
-    return [...list].sort((a, b) =>
-      sort === "reciente" ? ts(b) - ts(a) : ts(a) - ts(b)
-    );
+    return [...list].sort((a, b) => ts(b) - ts(a));
   }, [initialClientes, query, filter, sort]);
 
   return (
