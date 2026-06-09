@@ -186,7 +186,11 @@ function normalizeRow(
   }
 
   const telefonoRaw = cols.phone ? (obj[cols.phone] ?? "").trim() : "";
-  const fituneIdRaw = cols.fituneId ? (obj[cols.fituneId] ?? "").trim() : "";
+  // Metabase formatea el ID numérico con coma de miles ("540,617"). Quitamos
+  // comas y espacios para que matchee con el formato del seed ("540617").
+  const fituneIdRaw = cols.fituneId
+    ? (obj[cols.fituneId] ?? "").replace(/[\s,]/g, "").trim()
+    : "";
 
   return {
     nombre: nombre || email.split("@")[0],

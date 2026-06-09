@@ -24,6 +24,13 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
+  // Resultado local de la última corrida disparada desde este botón. Se muestra
+  // de inmediato sin esperar a que el server re-fetchee (que a veces no actualiza
+  // el prop si el sync falló o si hay cache).
+  const [local, setLocal] = useState<{
+    status: "success" | "error";
+    at: number;
+  } | null>(null);
   const running = busy || isPending;
 
   async function onClick() {
@@ -39,25 +46,37 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
             : "Al día · sin cambios nuevos",
           { id: toastId }
         );
-        startTransition(() => router.refresh());
+        setLocal({ status: "success", at: Date.now() });
       } else {
         toast.error(res.error ?? "No se pudo sincronizar", {
           id: toastId,
           duration: 9000,
         });
+        setLocal({ status: "error", at: Date.now() });
       }
     } catch {
       toast.error("Error inesperado en la sincronización", { id: toastId });
+      setLocal({ status: "error", at: Date.now() });
     } finally {
       setBusy(false);
+      // Refrescar SIEMPRE (ok o falló) para traer el último sync_run del server.
+      startTransition(() => router.refresh());
     }
   }
 
+  // El estado local (recién disparado) tiene prioridad sobre el prop del server.
+  const effective: LastSyncInfo | null = local
+    ? {
+        status: local.status,
+        finished_at: new Date(local.at).toISOString(),
+      }
+    : lastSync;
+
   let label = "Nunca sincronizado";
-  if (lastSync?.status === "error") {
+  if (effective?.status === "error") {
     label = "Última sync falló";
-  } else if (lastSync?.finished_at) {
-    const ago = formatDistanceToNow(new Date(lastSync.finished_at), {
+  } else if (effective?.finished_at) {
+    const ago = formatDistanceToNow(new Date(effective.finished_at), {
       addSuffix: true,
       locale: es,
     });
@@ -69,7 +88,7 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       <span
         className={cn(
           "text-[12px] font-medium",
-          lastSync?.status === "error"
+          effective?.status === "error"
             ? "text-destructive"
             : "text-muted-foreground"
         )}
