@@ -29,6 +29,14 @@ function stripAccents(s: string): string {
   return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
+/** Quita caracteres de control (incl. NUL ) que Postgres no acepta en
+ * columnas text ("unsupported Unicode escape sequence"). El scrape de Metabase
+ * a veces mete un NUL en los nombres de columna. */
+function stripControl(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u001f\u007f]/g, "");
+}
+
 function normHeader(h: string): string {
   return stripAccents(h).toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -193,11 +201,11 @@ function normalizeRow(
     : "";
 
   return {
-    nombre: nombre || email.split("@")[0],
-    apellido,
-    email,
-    telefono: telefonoRaw || null,
-    fituneId: fituneIdRaw || null,
+    nombre: stripControl(nombre || email.split("@")[0]),
+    apellido: stripControl(apellido),
+    email: stripControl(email),
+    telefono: telefonoRaw ? stripControl(telefonoRaw) : null,
+    fituneId: fituneIdRaw ? stripControl(fituneIdRaw) : null,
   };
 }
 
@@ -227,11 +235,12 @@ export async function syncClientsFromCsv(
   const headers = objects.length ? Object.keys(objects[0]) : [];
   const cols = detectColumns(headers);
 
-  const detail =
+  const detail = stripControl(
     `headers=[${headers.join(" | ")}] → ` +
-    `mapeo: nombre=${cols.firstName ?? cols.fullName ?? "—"}, ` +
-    `apellido=${cols.lastName ?? "—"}, email=${cols.email ?? "—"}, ` +
-    `tel=${cols.phone ?? "—"}, fitune_id=${cols.fituneId ?? "—"}`;
+      `mapeo: nombre=${cols.firstName ?? cols.fullName ?? "—"}, ` +
+      `apellido=${cols.lastName ?? "—"}, email=${cols.email ?? "—"}, ` +
+      `tel=${cols.phone ?? "—"}, fitune_id=${cols.fituneId ?? "—"}`
+  );
 
   if (!cols.email) {
     // Sin columna de email no podemos hacer matching seguro. Abortar con

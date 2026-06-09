@@ -134,11 +134,17 @@ export async function runClientsSync(
     };
   } catch (err) {
     const isExpired = err instanceof FituneSessionExpiredError;
-    const msg = err instanceof Error ? err.message : String(err);
+    // Quitar caracteres de control (NUL del scrape de Metabase) que Postgres
+    // rechaza en columnas text ("unsupported Unicode escape sequence").
+    const msg = (err instanceof Error ? err.message : String(err)).replace(
+      // eslint-disable-next-line no-control-regex
+      /[\u0000-\u001f\u007f]/g,
+      ""
+    );
     console.error("[sync] ERROR:", msg);
 
     if (runId) {
-      await supabase
+      const { error: upErr } = await supabase
         .from("sync_runs")
         .update({
           status: "error",
@@ -146,6 +152,7 @@ export async function runClientsSync(
           finished_at: new Date().toISOString(),
         })
         .eq("id", runId);
+      if (upErr) console.error("[sync] ⚠️ update a 'error' falló:", upErr.message);
     }
 
     await sendPushToAdmins({
