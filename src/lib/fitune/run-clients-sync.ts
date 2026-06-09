@@ -2,12 +2,11 @@
  * run-clients-sync.ts
  * Orquestador de la sincronización de clientes FitTune → app.
  *
- * Usado por:
- *   - El botón "Sincronizar" en /clientes (server action, trigger='manual').
- *   - El cron nocturno de Vercel (/api/cron/sync-clients, trigger='scheduled').
+ * Usado por el botón "Sincronizar" en /clientes (server action, trigger='manual').
+ * (La corrida nocturna automática se removió — solo sync manual.)
  *
- * Registra cada corrida en `sync_runs` (bitácora) y manda push a Mel (admin) al
- * terminar — éxito o fallo. El push nunca rompe el flujo.
+ * Registra cada corrida en `sync_runs` (bitácora) y manda push al terminar
+ * (a todos si hubo cambios, solo a admin si no / en error). El push nunca rompe el flujo.
  */
 
 import { createServiceClient } from "@/lib/supabase/server";
@@ -60,15 +59,9 @@ export async function runClientsSync(
   console.log(`[sync] sync_run creado runId=${runId}`);
 
   try {
-    // Rango de fecha del reporte según el trigger:
-    //  - manual: "Hoy" (Mel sincroniza justo después de dar de alta a alguien).
-    //  - nocturno: "Ayer" — el cron corre de madrugada (3am MX), así que "Ayer"
-    //    captura el día completo recién cerrado. El upsert es idempotente, así
-    //    que no importa si algo se traslapa con el botón manual.
-    // Override opcional con env FITUNE_SYNC_RANGE.
-    const range =
-      process.env.FITUNE_SYNC_RANGE ??
-      (trigger === "manual" ? "Hoy" : "Ayer");
+    // Rango de fecha del reporte: "Hoy" por default (Mel sincroniza justo
+    // después de dar de alta a alguien). Override opcional con FITUNE_SYNC_RANGE.
+    const range = process.env.FITUNE_SYNC_RANGE ?? "Hoy";
 
     console.log(`[sync] (${trigger}) descargando CSV de FitTune (rango="${range}")...`);
     // Deadline interno: si el reporte de Metabase tarda demasiado, abortamos
