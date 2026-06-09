@@ -11,7 +11,7 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/server";
-import { sendPushToAdmins } from "@/lib/push";
+import { sendPushToAdmins, sendPushToFatima } from "@/lib/push";
 import { fetchClientsCsvFromFitune } from "./export-clients";
 import { syncClientsFromCsv } from "./sync-clients";
 import { FituneSessionExpiredError } from "./browser";
@@ -116,11 +116,19 @@ export async function runClientsSync(
       else console.log(`[sync] runId=${runId} marcado success`);
     }
 
-    // Push a Mel solo si hubo cambios (evita spam nocturno cuando no hay nada).
-    if (res.inserted > 0 || res.updated > 0) {
+    // Push al terminar la sincronización:
+    //  - Con clientes nuevos/actualizados → a TODOS (Fátima + Mel).
+    //  - Sin cambios → solo a Mel (admin), para no spamear a Fátima cada noche.
+    const huboCambios = res.inserted > 0 || res.updated > 0;
+    if (huboCambios) {
+      await sendPushToFatima({
+        title: "✅ Clientes sincronizados",
+        body: `${res.inserted} nuevos · ${res.updated} actualizados desde FitTune`,
+      }).catch(() => undefined);
+    } else {
       await sendPushToAdmins({
         title: "✅ Clientes sincronizados",
-        body: `+${res.inserted} nuevos · ${res.updated} actualizados (FitTune → app)`,
+        body: "Sin clientes nuevos — ya estás al día.",
       }).catch(() => undefined);
     }
 

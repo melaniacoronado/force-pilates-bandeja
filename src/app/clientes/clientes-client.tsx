@@ -46,7 +46,7 @@ function daysUntil(iso: string | null): number | null {
 
 export function ClientesClient({ initialClientes, lastSync }: Props) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>("activo");
   const [sort, setSort] = useState<Sort>("reciente");
 
   // Counts por categoría — siempre sobre la lista completa (no afectados por search).
