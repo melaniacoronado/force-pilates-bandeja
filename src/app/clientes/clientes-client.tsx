@@ -5,11 +5,13 @@ import Image from "next/image";
 import { Search, X, Users as UsersIcon, Sparkles, AlertTriangle } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ClienteCard } from "@/components/clientes/cliente-card";
+import { SyncButton, type LastSyncInfo } from "@/components/clientes/sync-button";
 import type { ClienteListItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface Props {
   initialClientes: ClienteListItem[];
+  lastSync: LastSyncInfo | null;
 }
 
 type Filter = "all" | "activo" | "vence_pronto" | "sin_paquete";
@@ -35,7 +37,7 @@ function daysUntil(iso: string | null): number | null {
   return Math.round(diff / 86_400_000);
 }
 
-export function ClientesClient({ initialClientes }: Props) {
+export function ClientesClient({ initialClientes, lastSync }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -115,6 +117,11 @@ export function ClientesClient({ initialClientes }: Props) {
             <MiniStat icon={Sparkles}      label={`${counts.activo} con paquete`}     tone="primary" />
             <MiniStat icon={AlertTriangle} label={`${counts.vence_pronto} vencen pronto`} tone="warning" />
             <MiniStat icon={UsersIcon}     label={`${counts.sin_paquete} sin paquete`}    tone="muted" />
+          </div>
+
+          {/* Sincronización FitTune → app */}
+          <div className="mt-4 flex justify-end">
+            <SyncButton lastSync={lastSync} />
           </div>
         </section>
 

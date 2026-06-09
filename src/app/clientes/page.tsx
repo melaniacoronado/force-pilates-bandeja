@@ -33,5 +33,21 @@ export default async function ClientesPage() {
 
   const clientes = (data ?? []) as ClienteListItem[];
 
-  return <ClientesClient initialClientes={clientes} />;
+  // Última corrida de sync para mostrar "sincronizado hace X" en la UI.
+  const { data: lastRun } = await supabase
+    .from("sync_runs")
+    .select("status, finished_at")
+    .eq("kind", "clients")
+    .order("started_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const lastSync = lastRun
+    ? {
+        status: lastRun.status as "running" | "success" | "error",
+        finished_at: (lastRun.finished_at as string | null) ?? null,
+      }
+    : null;
+
+  return <ClientesClient initialClientes={clientes} lastSync={lastSync} />;
 }
