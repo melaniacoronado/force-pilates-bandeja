@@ -28,7 +28,7 @@
  * cron="Ayer" (ver run-clients-sync.ts).
  */
 
-import type { Page } from "playwright-core";
+import type { Page, Frame } from "playwright-core";
 import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
 import { ensureFituneSession } from "./auth";
 
@@ -159,8 +159,8 @@ interface ScrapeResult {
  * para sobrevivir a cambios de orden/columnas. Devuelve ok=false con diag si no
  * encuentra la tabla (para distinguir "0 clientes nuevos" de "scraper roto").
  */
-async function scrapeReportTable(page: Page): Promise<ScrapeResult> {
-  return page.evaluate(() => {
+async function scrapeReportTable(ctx: Page | Frame): Promise<ScrapeResult> {
+  return ctx.evaluate(() => {
     const txt = (el: Element | null) =>
       (el?.textContent || "").replace(/\s+/g, " ").trim();
 
@@ -382,6 +382,50 @@ async function scrapeReportTable(page: Page): Promise<ScrapeResult> {
 }
 
 /**
+ * Corre el scrape en TODOS los frames (por si el reporte vive en un iframe).
+ * Devuelve el primer resultado ok; si ninguno, el último (con diag).
+ */
+async function scrapeAllFrames(page: Page): Promise<ScrapeResult> {
+  let last: ScrapeResult = {
+    ok: false,
+    headers: [],
+    rows: [],
+    diag: "sin frames evaluables",
+  };
+  for (const frame of page.frames()) {
+    try {
+      const res = await scrapeReportTable(frame);
+      if (res.ok && res.rows.length > 0) return res;
+      last = res;
+    } catch (e) {
+      last = { ok: false, headers: [], rows: [], diag: String(e) };
+    }
+  }
+  return last;
+}
+
+/** Diag rico del estado de la página (para saber dónde quedamos si falla). */
+async function richDiag(page: Page): Promise<string> {
+  try {
+    const main = await page.evaluate(() => ({
+      url: location.href,
+      title: document.title,
+      bodyText: (document.body?.innerText || "").slice(0, 800),
+      iframes: Array.from(document.querySelectorAll("iframe")).map((f) =>
+        (f as HTMLIFrameElement).getAttribute("src")
+      ),
+      gridcells: document.querySelectorAll('[role="gridcell"][data-column-id]')
+        .length,
+      tableRoot: !!document.querySelector('[data-testid="table-root"]'),
+    }));
+    const frames = page.frames().map((f) => f.url());
+    return JSON.stringify({ ...main, frameUrls: frames });
+  } catch (e) {
+    return `richDiag falló: ${String(e)}`;
+  }
+}
+
+/**
  * Devuelve un CSV (armado a mano desde el scrape de la tabla) con los contactos
  * del reporte para el rango pedido.
  */
@@ -419,22 +463,33 @@ export async function fetchClientsCsvFromFitune(
     // Seleccionar el rango de fecha.
     await selectDateRange(page, range);
 
-    // Esperar a que el grid tenga filas (o confirmar que está vacío).
+    // El reporte es un Metabase embebido (visualization-root / dashcard /
+    // CardVisualization) — pesado y lento en Browserbase. Esperar a que aparezca
+    // el grid antes de scrapear (hasta 60s).
+    // Budget ajustado: Vercel Hobby mata la función a los 60s y ya gastamos
+    // ~15s en crear la sesión de Browserbase + navegar. Esperamos el grid hasta
+    // 38s; el resto del presupuesto es para el scrape.
     await page
       .waitForSelector(
-        '[role="gridcell"][data-column-id], [role="row"][data-dataset-index], table tbody tr',
-        { timeout: 15_000 }
+        '[data-testid="table-root"], [role="gridcell"][data-column-id]',
+        { timeout: 38_000 }
       )
-      .catch(() => console.log("[fitune:export] sin filas visibles (puede ser 0 nuevos)"));
+      .then(() => console.log("[fitune:export] grid (table-root) detectado"))
+      .catch(() =>
+        console.warn("[fitune:export] grid no apareció en 38s; intento scrape igual")
+      );
 
-    // Scrapear, con un par de scrolls por si hay virtualización/lazy load.
+    // Scrapear con reintentos: el reporte es un SPA pesado que en Browserbase
+    // puede tardar 30-60s en hidratar. Reintentamos hasta ~75s, scrapeando en
+    // TODOS los frames (por si vive en iframe). Acumulamos filas (dedupe por
+    // email) entre intentos por si hay virtualización vertical.
     const byEmail = new Map<string, Record<string, string>>();
     let headers: string[] = [];
     let scraperOk = false;
     let lastDiag = "";
 
     for (let i = 0; i < 6; i++) {
-      const res = await scrapeReportTable(page);
+      const res = await scrapeAllFrames(page);
       if (res.ok) {
         scraperOk = true;
         if (res.headers.length) headers = res.headers;
@@ -445,30 +500,39 @@ export async function fetchClientsCsvFromFitune(
             JSON.stringify(row);
           byEmail.set(key, row);
         }
+        // Scroll del contenedor del grid (scroll propio, no window) por si hay
+        // virtualización vertical con muchas filas.
+        const grew = await page.evaluate(() => {
+          const sc = document.querySelector(
+            '[data-testid="table-scroll-container"]'
+          ) as HTMLElement | null;
+          if (sc) {
+            const before = sc.scrollTop;
+            sc.scrollTop = sc.scrollHeight;
+            return sc.scrollTop > before;
+          }
+          window.scrollBy(0, 2000);
+          return false;
+        });
+        await page.waitForTimeout(900);
+        const count = await page
+          .locator('[role="row"][data-dataset-index], table tbody tr')
+          .count()
+          .catch(() => 0);
+        if (!grew && count <= byEmail.size) break; // ya no crecen las filas
       } else {
         lastDiag = res.diag ?? "";
+        // aún no hidrata → esperar y reintentar (corto, presupuesto 60s total)
+        await page.waitForTimeout(2_500);
       }
-      // Scroll del contenedor del grid (tiene su propio scroll, no el window)
-      // por si hay virtualización vertical con muchas filas.
-      await page.evaluate(() => {
-        const sc = document.querySelector(
-          '[data-testid="table-scroll-container"]'
-        ) as HTMLElement | null;
-        if (sc) sc.scrollTop = sc.scrollHeight;
-        else window.scrollBy(0, 2000);
-      });
-      await page.waitForTimeout(700);
-      const count = await page
-        .locator('[role="row"][data-dataset-index], table tbody tr')
-        .count()
-        .catch(() => 0);
-      if (count <= byEmail.size) break; // no crecieron las filas
     }
 
     if (!scraperOk) {
+      const rd = await richDiag(page);
       throw new FituneExportError(
         "No encontré la tabla de contactos en el reporte. " +
-          `diag=${lastDiag}. Revisar el DOM del reporte y ajustar scrapeReportTable.`
+          `scrapeDiag=${lastDiag} · pageDiag=${rd}. ` +
+          "Revisar logs/diag y ajustar scrapeReportTable."
       );
     }
 

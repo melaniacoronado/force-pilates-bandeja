@@ -7,6 +7,9 @@ import type { ClienteListItem } from "@/lib/types";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const fetchCache = "force-no-store";
+// El server action de sincronización (syncClientsNow) corre en esta ruta y usa
+// Browserbase + Metabase (lento). Sin esto, Vercel lo mataría a los ~10s.
+export const maxDuration = 60;
 
 export default async function ClientesPage() {
   noStore();
