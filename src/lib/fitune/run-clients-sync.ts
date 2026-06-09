@@ -28,8 +28,12 @@ export interface SyncRunSummary {
 }
 
 export async function runClientsSync(
-  trigger: SyncTrigger
+  trigger: SyncTrigger,
+  opts: { notify?: boolean } = {}
 ): Promise<SyncRunSummary> {
+  // `notify=false` lo usa el sync combinado (clientes + membresías) para mandar
+  // UNA sola notificación al final en vez de una por cada parte.
+  const notify = opts.notify ?? true;
   const supabase = createServiceClient();
 
   // Abrir la bitácora.
@@ -113,16 +117,18 @@ export async function runClientsSync(
     //  - Con clientes nuevos/actualizados → a TODOS (Fátima + Mel).
     //  - Sin cambios → solo a Mel (admin), para no spamear a Fátima cada noche.
     const huboCambios = res.inserted > 0 || res.updated > 0;
-    if (huboCambios) {
-      await sendPushToFatima({
-        title: "✅ Clientes sincronizados",
-        body: `${res.inserted} nuevos · ${res.updated} actualizados desde FitTune`,
-      }).catch(() => undefined);
-    } else {
-      await sendPushToAdmins({
-        title: "✅ Clientes sincronizados",
-        body: "Sin clientes nuevos — ya estás al día.",
-      }).catch(() => undefined);
+    if (notify) {
+      if (huboCambios) {
+        await sendPushToFatima({
+          title: "✅ Clientes sincronizados",
+          body: `${res.inserted} nuevos · ${res.updated} actualizados desde FitTune`,
+        }).catch(() => undefined);
+      } else {
+        await sendPushToAdmins({
+          title: "✅ Clientes sincronizados",
+          body: "Sin clientes nuevos — ya estás al día.",
+        }).catch(() => undefined);
+      }
     }
 
     return {
@@ -156,14 +162,16 @@ export async function runClientsSync(
       if (upErr) console.error("[sync] ⚠️ update a 'error' falló:", upErr.message);
     }
 
-    await sendPushToAdmins({
-      title: isExpired
-        ? "Sesión FitTune expirada"
-        : "⚠️ Sync de clientes falló",
-      body: isExpired
-        ? "Corre 'npm run fitune:capture' para regenerar la sesión."
-        : msg.slice(0, 140),
-    }).catch(() => undefined);
+    if (notify) {
+      await sendPushToAdmins({
+        title: isExpired
+          ? "Sesión FitTune expirada"
+          : "⚠️ Sync de clientes falló",
+        body: isExpired
+          ? "Corre 'npm run fitune:capture' para regenerar la sesión."
+          : msg.slice(0, 140),
+      }).catch(() => undefined);
+    }
 
     return {
       ok: false,

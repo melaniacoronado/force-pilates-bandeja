@@ -12,7 +12,7 @@ import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { es } from "date-fns/locale";
-import { syncClientsNow } from "@/app/clientes/sync-actions";
+import { syncFituneNow } from "@/app/clientes/sync-actions";
 import { cn } from "@/lib/utils";
 
 export interface LastSyncInfo {
@@ -37,19 +37,32 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   async function onClick() {
     if (running) return;
     setBusy(true);
-    const toastId = toast.loading("Sincronizando clientes desde FitTune…");
+    const toastId = toast.loading("Sincronizando desde FitTune…");
     try {
-      const res = await syncClientsNow();
-      if (res.ok) {
-        toast.success(
-          res.inserted || res.updated
-            ? `Listo · +${res.inserted} nuevos · ${res.updated} actualizados`
-            : "Al día · sin cambios nuevos",
-          { id: toastId }
-        );
+      const { clients: c, memberships: m } = await syncFituneNow();
+      const anyOk = c.ok || m.ok;
+      if (anyOk) {
+        const cChanged = (c.inserted || 0) + (c.updated || 0);
+        const mChanged = (m.inserted || 0) + (m.updated || 0);
+        let msg: string;
+        if (cChanged === 0 && mChanged === 0) {
+          msg = "Al día · sin cambios nuevos";
+        } else {
+          const parts: string[] = [];
+          if (cChanged) parts.push(`${c.inserted} clientes nuevos`);
+          if (mChanged) parts.push(`${m.inserted} membresías nuevas`);
+          msg = `Listo · ${parts.join(" · ") || "actualizado"}`;
+        }
+        // Si una de las dos partes falló, avisar sin bloquear el éxito de la otra.
+        if (!c.ok || !m.ok) {
+          const cual = !c.ok ? "clientes" : "membresías";
+          toast.warning(`${msg} · ojo: falló ${cual}`, { id: toastId, duration: 9000 });
+        } else {
+          toast.success(msg, { id: toastId });
+        }
         setLocal({ status: "success", at: Date.now() });
       } else {
-        toast.error(res.error ?? "No se pudo sincronizar", {
+        toast.error(c.error ?? m.error ?? "No se pudo sincronizar", {
           id: toastId,
           duration: 9000,
         });
