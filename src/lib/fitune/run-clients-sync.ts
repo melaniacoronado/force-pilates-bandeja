@@ -54,9 +54,10 @@ export async function runClientsSync(
     .single();
 
   if (insErr || !run) {
-    console.error("[sync] no se pudo crear sync_runs:", insErr?.message);
+    console.error("[sync] ⚠️ no se pudo crear sync_runs:", insErr?.message);
   }
   const runId: string | null = run?.id ?? null;
+  console.log(`[sync] sync_run creado runId=${runId}`);
 
   try {
     // Rango de fecha del reporte según el trigger:
@@ -99,7 +100,7 @@ export async function runClientsSync(
     );
 
     if (runId) {
-      await supabase
+      const { error: upErr } = await supabase
         .from("sync_runs")
         .update({
           status: "success",
@@ -111,6 +112,8 @@ export async function runClientsSync(
           finished_at: new Date().toISOString(),
         })
         .eq("id", runId);
+      if (upErr) console.error("[sync] ⚠️ update a 'success' falló:", upErr.message);
+      else console.log(`[sync] runId=${runId} marcado success`);
     }
 
     // Push a Mel solo si hubo cambios (evita spam nocturno cuando no hay nada).

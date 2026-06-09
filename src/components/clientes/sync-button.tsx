@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 
 export interface LastSyncInfo {
   finished_at: string | null;
+  started_at: string | null;
   status: "running" | "success" | "error";
 }
 
@@ -69,12 +70,26 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
     ? {
         status: local.status,
         finished_at: new Date(local.at).toISOString(),
+        started_at: new Date(local.at).toISOString(),
       }
     : lastSync;
 
+  // Un sync real dura <60s. Si una corrida lleva >90s en "running", está muerta
+  // (la función de Vercel murió antes de cerrarla) — NO la mostramos como activa.
+  const STALE_MS = 90_000;
+  const isStaleRunning =
+    effective?.status === "running" &&
+    !running &&
+    (!effective.started_at ||
+      Date.now() - new Date(effective.started_at).getTime() > STALE_MS);
+
+  const isError = effective?.status === "error" || isStaleRunning;
+
   let label = "Nunca sincronizado";
-  if (effective?.status === "running") {
+  if (running || (effective?.status === "running" && !isStaleRunning)) {
     label = "Sincronizando…";
+  } else if (isStaleRunning) {
+    label = "Última sync no terminó";
   } else if (effective?.status === "error") {
     label = "Última sync falló";
   } else if (effective?.finished_at) {
@@ -90,9 +105,7 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       <span
         className={cn(
           "text-[12px] font-medium",
-          effective?.status === "error"
-            ? "text-destructive"
-            : "text-muted-foreground"
+          isError ? "text-destructive" : "text-muted-foreground"
         )}
       >
         {label}

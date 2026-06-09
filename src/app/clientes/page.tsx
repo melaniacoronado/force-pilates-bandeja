@@ -39,7 +39,7 @@ export default async function ClientesPage() {
   // Última corrida de sync para mostrar "sincronizado hace X" en la UI.
   const { data: lastRun } = await supabase
     .from("sync_runs")
-    .select("status, finished_at")
+    .select("status, finished_at, started_at")
     .eq("kind", "clients")
     .order("started_at", { ascending: false })
     .limit(1)
@@ -49,6 +49,7 @@ export default async function ClientesPage() {
     ? {
         status: lastRun.status as "running" | "success" | "error",
         finished_at: (lastRun.finished_at as string | null) ?? null,
+        started_at: (lastRun.started_at as string | null) ?? null,
       }
     : null;
 
