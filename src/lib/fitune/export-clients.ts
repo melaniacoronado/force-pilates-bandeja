@@ -220,9 +220,15 @@ async function scrapeReportTable(ctx: Page | Frame): Promise<ScrapeResult> {
           rowMap.set(idx, obj);
         }
         const headers = Array.from(colSet);
-        const rows = Array.from(rowMap.values()).filter((o) =>
-          Object.values(o).some((v) => v && v.length > 0)
-        );
+        // Cada fila lleva su índice de dataset (__rowkey) para poder MERGEAR
+        // pasadas de scroll (la virtualización horizontal hace que en una sola
+        // pasada falten columnas de la derecha como Mobile / partners_customer_id).
+        const rows: Record<string, string>[] = [];
+        Array.from(rowMap.entries()).forEach(([idx, obj]) => {
+          if (Object.values(obj).some((v) => v && v.length > 0)) {
+            rows.push({ __rowkey: "i" + idx, ...obj });
+          }
+        });
         if (rows.length > 0 && headers.some((h) => /correo|email|mail/i.test(h))) {
           return { ok: true, headers, rows };
         }
@@ -454,6 +460,41 @@ async function richDiag(page: Page): Promise<string> {
 }
 
 /**
+ * Mueve el scroll del contenedor del grid (en el iframe de Metabase) a una
+ * fracción horizontal y, opcionalmente, al fondo. Devuelve true si algo se movió.
+ * Sirve para renderizar las columnas virtualizadas de la derecha (Mobile,
+ * partners_customer_id) y filas de abajo.
+ */
+async function scrollGrid(
+  page: Page,
+  leftFrac: number,
+  toBottom: boolean
+): Promise<boolean> {
+  for (const f of page.frames()) {
+    const r = await f
+      .evaluate(
+        (args: { lf: number; bottom: boolean }) => {
+          const sc = document.querySelector(
+            '[data-testid="table-scroll-container"]'
+          ) as HTMLElement | null;
+          if (!sc) return null;
+          const beforeL = sc.scrollLeft;
+          const beforeT = sc.scrollTop;
+          sc.scrollLeft = Math.round((sc.scrollWidth - sc.clientWidth) * args.lf);
+          if (args.bottom) sc.scrollTop = sc.scrollHeight;
+          return {
+            moved: sc.scrollLeft !== beforeL || sc.scrollTop !== beforeT,
+          };
+        },
+        { lf: leftFrac, bottom: toBottom }
+      )
+      .catch(() => null);
+    if (r) return r.moved;
+  }
+  return false;
+}
+
+/**
  * Devuelve un CSV (armado a mano desde el scrape de la tabla) con los contactos
  * del reporte para el rango pedido.
  */
@@ -521,60 +562,41 @@ export async function fetchClientsCsvFromFitune(
       );
     }
 
-    // Scrapear con reintentos: el reporte es un SPA pesado que en Browserbase
-    // puede tardar 30-60s en hidratar. Reintentamos hasta ~75s, scrapeando en
-    // TODOS los frames (por si vive en iframe). Acumulamos filas (dedupe por
-    // email) entre intentos por si hay virtualización vertical.
-    const byEmail = new Map<string, Record<string, string>>();
-    let headers: string[] = [];
+    // Scrapear barriendo el grid horizontalmente: por la virtualización
+    // horizontal, en una sola pasada faltan las columnas de la derecha (Mobile,
+    // partners_customer_id). Barremos scrollLeft 0 → mitad → derecha y al final
+    // bajamos, MERGEANDO por __rowkey (índice de fila) para combinar las celdas
+    // de cada pasada. Reintenta si aún no hidrata.
+    const byKey = new Map<string, Record<string, string>>();
+    const headerSet = new Set<string>();
     let scraperOk = false;
     let lastDiag = "";
+    const hFractions = [0, 0.5, 1]; // posiciones horizontales a barrer
 
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 9; i++) {
       const res = await scrapeAllFrames(page);
-      if (res.ok) {
-        scraperOk = true;
-        if (res.headers.length) headers = res.headers;
-        const emailHeader = res.headers.find((h) => /correo|email|mail/i.test(h));
-        for (const row of res.rows) {
-          const key =
-            (emailHeader ? row[emailHeader] : "")?.toLowerCase().trim() ||
-            JSON.stringify(row);
-          byEmail.set(key, row);
-        }
-        // Scroll del contenedor del grid (vive en el iframe de Metabase, scroll
-        // propio) por si hay virtualización vertical con muchas filas.
-        let grew = false;
-        for (const f of page.frames()) {
-          const did = await f
-            .evaluate(() => {
-              const sc = document.querySelector(
-                '[data-testid="table-scroll-container"]'
-              ) as HTMLElement | null;
-              if (sc) {
-                const before = sc.scrollTop;
-                sc.scrollTop = sc.scrollHeight;
-                return sc.scrollTop > before;
-              }
-              return false;
-            })
-            .catch(() => false);
-          if (did) {
-            grew = true;
-            break;
-          }
-        }
-        await page.waitForTimeout(900);
-        const count = await page
-          .locator('[role="row"][data-dataset-index], table tbody tr')
-          .count()
-          .catch(() => 0);
-        if (!grew && count <= byEmail.size) break; // ya no crecen las filas
-      } else {
+      if (!res.ok) {
         lastDiag = res.diag ?? "";
-        // aún no hidrata → esperar y reintentar (corto, presupuesto 60s total)
-        await page.waitForTimeout(2_500);
+        await page.waitForTimeout(2_500); // aún no hidrata → reintentar
+        continue;
       }
+      scraperOk = true;
+      for (const h of res.headers) headerSet.add(h);
+      const emailHeader = res.headers.find((h) => /correo|email|mail/i.test(h));
+      for (const row of res.rows) {
+        const key =
+          row.__rowkey ||
+          (emailHeader ? row[emailHeader] : "")?.toLowerCase().trim() ||
+          JSON.stringify(row);
+        byKey.set(key, { ...(byKey.get(key) ?? {}), ...row });
+      }
+
+      // Avanzar el scroll: barrer horizontal y, en la última posición, bajar.
+      const hIdx = Math.min(i, hFractions.length - 1);
+      const atRightEdge = hIdx >= hFractions.length - 1;
+      const moved = await scrollGrid(page, hFractions[hIdx], atRightEdge);
+      await page.waitForTimeout(700);
+      if (atRightEdge && !moved) break; // ya barrimos todo y no se movió
     }
 
     if (!scraperOk) {
@@ -586,7 +608,8 @@ export async function fetchClientsCsvFromFitune(
       );
     }
 
-    const rows = Array.from(byEmail.values());
+    const headers = Array.from(headerSet);
+    const rows = Array.from(byKey.values());
     console.log(
       `[fitune:export] scrape OK · ${rows.length} filas · headers=[${headers.join(" | ")}]`
     );

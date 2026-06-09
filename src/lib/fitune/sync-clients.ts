@@ -64,12 +64,15 @@ function detectColumns(headers: string[]): ColumnMap {
     const n = normHeader(h);
     if (!n) continue;
 
-    // ID de FitTune: header exactamente "id" o algo como "idcliente", "fituneid".
+    // ID de FitTune: el grid de Metabase lo expone como data-column-id=
+    // "partners_customer_id" (→ normHeader "partnerscustomerid"). También
+    // aceptamos variantes "id", "idcliente", "fituneid", etc.
     if (
       !map.fituneId &&
       (n === "id" ||
         n === "idcliente" ||
         n === "clienteid" ||
+        n.includes("customerid") ||
         n.includes("fituneid") ||
         n.includes("idcontacto") ||
         n.includes("contactid"))
