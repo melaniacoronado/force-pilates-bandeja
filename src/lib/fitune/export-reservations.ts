@@ -32,7 +32,7 @@ const BASE = "https://admin.fitune.io/admin";
 const REPORT_PATH = "/app/bookings";
 
 /** Cuántos días hacia adelante trae el sync (incluye hoy). Override por env. */
-const RANGE_DAYS = Number.parseInt(process.env.FITUNE_BOOKINGS_RANGE_DAYS ?? "7", 10);
+const RANGE_DAYS = Number.parseInt(process.env.FITUNE_BOOKINGS_RANGE_DAYS ?? "14", 10);
 
 // IDs de Metabase del reporte de reservas (capturados del request real de Mel,
 // 2026-06-10). dashcard=401, card=378, dashboard=75, provider=23353. Estables;

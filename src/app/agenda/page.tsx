@@ -18,7 +18,7 @@ export const fetchCache = "force-no-store";
 export const maxDuration = 60;
 
 /** Cuántos días hacia adelante muestra la agenda (incluye hoy). */
-const DAYS = 7;
+const DAYS = 14;
 
 function addDaysISO(iso: string, days: number): string {
   const [y, m, d] = iso.split("-").map(Number);

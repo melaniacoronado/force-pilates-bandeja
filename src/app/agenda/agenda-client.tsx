@@ -41,7 +41,7 @@ export function AgendaClient({
                 Agenda
               </h1>
               <p className="text-[12.5px] text-muted-foreground">
-                Próximos 7 días · {totalSemana} reservas
+                Próximos {days.length} días · {totalSemana} reservas
               </p>
             </div>
           </div>
