@@ -34,10 +34,16 @@ const REPORT_PATH = "/app/bookings";
 /** Cuántos días hacia adelante trae el sync (incluye hoy). Override por env. */
 const RANGE_DAYS = Number.parseInt(process.env.FITUNE_BOOKINGS_RANGE_DAYS ?? "7", 10);
 
-/** Override de IDs de Metabase si el descubrimiento por red falla. */
-const ENV_DASHCARD = process.env.FITUNE_BOOKINGS_DASHCARD || "";
-const ENV_CARD = process.env.FITUNE_BOOKINGS_CARD || "";
-const ENV_PARAMS = process.env.FITUNE_BOOKINGS_PARAMS || "";
+// IDs de Metabase del reporte de reservas (capturados del request real de Mel,
+// 2026-06-10). dashcard=401, card=378, dashboard=75, provider=23353. Estables;
+// override por env si FitTune los cambia. El interceptor de red queda como backup.
+const ENV_DASHCARD = process.env.FITUNE_BOOKINGS_DASHCARD || "401";
+const ENV_CARD = process.env.FITUNE_BOOKINGS_CARD || "378";
+// Los 11 filtros del reporte (todos null), copiados tal cual del request real
+// (doble-encodeados, así viajan en la URL).
+const ENV_PARAMS =
+  process.env.FITUNE_BOOKINGS_PARAMS ||
+  "%7B%22clase%22%3Anull%2C%22ubicaci%25C3%25B3n%22%3Anull%2C%22entrenador%22%3Anull%2C%22contacto%22%3Anull%2C%22or%25C3%25ADgen_de_reserva%22%3Anull%2C%22id_de_reserva%22%3Anull%2C%22estado%22%3Anull%2C%22asistencia%22%3Anull%2C%22cancelaci%25C3%25B3n_tard%25C3%25ADa%22%3Anull%2C%22or%25C3%25ADgen_de_cancelaci%25C3%25B3n%22%3Anull%2C%22pagado_con%22%3Anull%7D";
 
 export class FituneExportError extends Error {
   constructor(message: string) {
@@ -60,7 +66,11 @@ function addDaysISO(iso: string, days: number): string {
   ).padStart(2, "0")}`;
 }
 
-/** Decodifica `params.date_picker` del JWT de embed (sin verificar firma). */
+/**
+ * Decodifica el rango de fecha del JWT de embed (sin verificar firma).
+ * El reporte de reservas usa `params.date` ("YYYY-MM-DD~YYYY-MM-DD"); contactos
+ * usaba `date_picker`. Aceptamos ambos por compatibilidad.
+ */
 function jwtDatePicker(token: string): string | null {
   try {
     const payload = token.split(".")[1];
@@ -70,7 +80,7 @@ function jwtDatePicker(token: string): string | null {
         "utf8"
       )
     );
-    return json?.params?.date_picker ?? null;
+    return json?.params?.date ?? json?.params?.date_picker ?? null;
   } catch {
     return null;
   }
@@ -98,201 +108,125 @@ interface MetabaseIds {
 
 /**
  * Abre el filtro "Fecha de la clase" y selecciona un rango específico
- * (startISO..endISO) vía el date-picker custom ("Fechas específicas").
- * Best-effort: devuelve true si cree que aplicó el rango.
+ * (startISO..endISO) vía flatpickr. Devuelve true si aplicó el rango.
  *
- * El DOM exacto del picker no está confirmado — se maneja por heurísticas y se
- * loguea diag. Si falla, el caller cae a "Hoy".
+ * El picker es flatpickr (clases estables, confirmado por el DOM real de Mel).
+ * Cada día es `.flatpickr-day[aria-label="Junio 10, 2026"]` → clickeamos por
+ * aria-label EXACTO (sin adivinar posiciones ni leer el header). Navegación de
+ * mes con `.flatpickr-next-month`. Botón "Aplicar" en `.v-date-footer`.
  */
+function flatpickrAria(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const month = SPANISH_MONTH_NAMES[m - 1];
+  const Month = month.charAt(0).toUpperCase() + month.slice(1);
+  return `${Month} ${d}, ${y}`; // ej "Junio 10, 2026"
+}
+
 async function selectSpecificRange(
   page: Page,
   startISO: string,
   endISO: string
 ): Promise<boolean> {
-  const norm = (s: string) =>
-    s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-
   try {
-    // 1. Abrir el dropdown del filtro de fecha (mismo trigger que contactos).
-    let opened = false;
+    // 1. Abrir el dropdown del filtro de fecha.
     const toggle = page.locator("#toggle-ranges");
     try {
       await toggle.first().waitFor({ state: "visible", timeout: 15_000 });
       await toggle.first().click({ timeout: 6_000 });
-      opened = true;
     } catch {
-      opened = await page.evaluate(() => {
+      // Fallback: clickear el trigger que muestra el rango actual.
+      await page.evaluate(() => {
         const cands = Array.from(
           document.querySelectorAll('a, button, [role="button"], [aria-haspopup]')
         ).filter((el) => {
           const he = el as HTMLElement;
           return he.offsetParent !== null && (he.textContent || "").length < 30;
         });
-        // El trigger suele mostrar el rango actual ("Hoy"). Click al primero plausible.
-        const hit = cands.find((el) => /hoy|jun|ene|feb|mar|abr|may|jul|ago|sep|oct|nov|dic|\d/i.test(el.textContent || ""));
-        if (hit) { (hit as HTMLElement).click(); return true; }
-        return false;
+        const hit = cands.find((el) =>
+          /hoy|jun|ene|feb|mar|abr|may|jul|ago|sep|oct|nov|dic|\d/i.test(el.textContent || "")
+        );
+        (hit as HTMLElement | undefined)?.click();
       });
-    }
-    if (!opened) {
-      console.warn("[fitune:reservations] no abrí el filtro de fecha");
-      return false;
     }
     await page.waitForTimeout(700);
 
-    // 2. Click "Fechas específicas".
-    const clickedSpecific = await page.evaluate((target: string) => {
-      const n = (s: string) =>
-        s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-      const t = n(target);
-      const els = Array.from(
-        document.querySelectorAll('[role="option"], [role="menuitem"], li, button, a, div, span')
-      ).filter((el) => {
-        const he = el as HTMLElement;
-        return he.offsetParent !== null && n(he.textContent || "") === t && (he.textContent || "").length < 40;
+    // 2. Asegurar que flatpickr esté visible. Si no, click "Fechas específicas".
+    const cal = page.locator(".flatpickr-calendar");
+    if (!(await cal.first().isVisible().catch(() => false))) {
+      await page.evaluate(() => {
+        const n = (s: string) =>
+          s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+        const el = Array.from(
+          document.querySelectorAll('a, button, li, div, span, [role="option"], [role="menuitem"]')
+        ).find((e) => {
+          const he = e as HTMLElement;
+          const t = n(he.textContent || "");
+          return (
+            he.offsetParent !== null &&
+            (t === "fechas especificas" || t.includes("especific") || t.includes("personaliz"))
+          );
+        });
+        (el as HTMLElement | undefined)?.click();
       });
-      const el = els[els.length - 1] as HTMLElement | undefined;
-      if (el) { el.click(); return true; }
-      return false;
-    }, "Fechas especificas");
-    if (!clickedSpecific) {
-      console.warn("[fitune:reservations] no encontré la opción 'Fechas específicas'");
-      // En algunos pickers el calendario ya está visible sin elegir "específicas".
+      await page.waitForTimeout(800);
     }
-    await page.waitForTimeout(900);
+    await cal.first().waitFor({ state: "visible", timeout: 8_000 });
 
-    // 3. Para cada extremo (inicio, fin): navegar el header al mes/año y clickear el día.
-    const targets = [
-      { iso: startISO, label: "inicio" },
-      { iso: endISO, label: "fin" },
+    // 3. Clickear día inicio y fin por aria-label exacto (nav de mes si hace falta).
+    const targets: ReadonlyArray<readonly [string, string]> = [
+      [startISO, "inicio"],
+      [endISO, "fin"],
     ];
-    for (const { iso, label } of targets) {
-      const [y, m, d] = iso.split("-").map(Number);
-      const wantMonth = SPANISH_MONTH_NAMES[m - 1];
-      const wantHeader = `${wantMonth} ${y}`;
-
-      // Navegar el header hasta el mes objetivo (máx 18 clics de flecha).
-      let navOk = false;
-      for (let i = 0; i < 18; i++) {
-        const state = await page.evaluate((want: string) => {
-          const n = (s: string) =>
-            s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-          // El header del calendario: un elemento visible cuyo texto sea "<mes> <año>".
-          const all = Array.from(document.querySelectorAll("*")) as HTMLElement[];
-          const headers = all.filter((el) => {
-            if (el.offsetParent === null) return false;
-            const tx = n(el.textContent || "");
-            return /^[a-z]+ \d{4}$/.test(tx) && el.children.length <= 3;
-          });
-          const cur = headers.length ? n(headers[0].textContent || "") : "";
-          return { cur, match: cur === n(want), found: headers.length > 0 };
-        }, wantHeader);
-
-        if (!state.found) {
-          console.warn(`[fitune:reservations] header del calendario no visible (${label})`);
-          break;
-        }
-        if (state.match) { navOk = true; break; }
-
-        // Decidir dirección: comparar el mes actual contra el objetivo.
-        const dir = await page.evaluate(
-          (args: { want: string }) => {
-            const n = (s: string) =>
-              s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-            const MONTHS = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
-            const parse = (tx: string) => {
-              const mm = n(tx).match(/^([a-z]+) (\d{4})$/);
-              if (!mm) return null;
-              const mi = MONTHS.indexOf(mm[1]);
-              return mi < 0 ? null : { idx: Number(mm[2]) * 12 + mi };
-            };
-            const all = Array.from(document.querySelectorAll("*")) as HTMLElement[];
-            const headers = all.filter((el) => el.offsetParent !== null && /^[a-z]+ \d{4}$/.test(n(el.textContent || "")) && el.children.length <= 3);
-            const cur = headers.length ? parse(headers[0].textContent || "") : null;
-            const tgt = parse(args.want);
-            if (!cur || !tgt) return 0;
-            return tgt.idx > cur.idx ? 1 : tgt.idx < cur.idx ? -1 : 0;
-          },
-          { want: wantHeader }
+    for (const [iso, label] of targets) {
+      const aria = flatpickrAria(iso);
+      let clicked = false;
+      for (let nav = 0; nav < 3; nav++) {
+        const day = page.locator(
+          `.flatpickr-day[aria-label="${aria}"]:not(.flatpickr-disabled)`
         );
-
-        // Click flecha siguiente/anterior. Buscamos botones de nav cerca del header.
-        const clickedArrow = await page.evaluate((forward: number) => {
-          const btns = Array.from(
-            document.querySelectorAll('button, a, [role="button"], svg, [class*="arrow"], [class*="chevron"]')
-          ).filter((el) => (el as HTMLElement).offsetParent !== null);
-          // Heurística: los dos controles de nav suelen estar a los extremos de la
-          // fila del header. Tomamos candidatos pequeños sin texto largo.
-          const small = btns.filter((el) => ((el.textContent || "").trim().length <= 2));
-          if (small.length < 2) return false;
-          // Asumir orden DOM: [prev, ..., next]. forward>0 → último; else primero.
-          const el = (forward >= 0 ? small[small.length - 1] : small[0]) as HTMLElement;
-          (el.closest("button, a, [role='button']") as HTMLElement ?? el).click();
-          return true;
-        }, dir);
-        if (!clickedArrow) {
-          console.warn(`[fitune:reservations] no pude clickear flecha de nav (${label})`);
+        if (await day.first().isVisible().catch(() => false)) {
+          await day.first().click({ timeout: 4_000 });
+          clicked = true;
           break;
         }
-        await page.waitForTimeout(350);
+        // No visible en el mes mostrado → avanzar un mes.
+        await page
+          .locator(".flatpickr-next-month")
+          .first()
+          .click({ timeout: 3_000 })
+          .catch(() => undefined);
+        await page.waitForTimeout(400);
       }
-      if (!navOk) {
-        console.warn(`[fitune:reservations] no llegué al mes objetivo para ${label} (${wantHeader})`);
+      if (!clicked) {
+        console.warn(`[fitune:reservations] no encontré el día (${label}) aria="${aria}"`);
         return false;
       }
-
-      // Click el día `d` (current-month, no los grises de mes adyacente).
-      const clickedDay = await page.evaluate((day: number) => {
-        const isMuted = (el: HTMLElement) => {
-          const cls = (el.className && typeof el.className === "string" ? el.className : "").toLowerCase();
-          if (/(muted|outside|disabled|gray|grey|adjacent|other-month|inactive)/.test(cls)) return true;
-          if (el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled) return true;
-          const col = getComputedStyle(el).color;
-          // gris claro ~ rgb(>180,>180,>180)
-          const mm = col.match(/rgba?\((\d+), ?(\d+), ?(\d+)/);
-          if (mm && Number(mm[1]) > 175 && Number(mm[2]) > 175 && Number(mm[3]) > 175) return true;
-          return false;
-        };
-        const cells = Array.from(
-          document.querySelectorAll('button, [role="gridcell"], td, [role="button"], div, span')
-        ).filter((el) => {
-          const he = el as HTMLElement;
-          return he.offsetParent !== null && (he.textContent || "").trim() === String(day) && he.children.length === 0;
-        }) as HTMLElement[];
-        // Preferir celdas NO muted.
-        const active = cells.filter((c) => !isMuted(c));
-        const target = (active[0] ?? cells[0]) as HTMLElement | undefined;
-        if (!target) return false;
-        (target.closest('button, [role="gridcell"], td, [role="button"]') as HTMLElement ?? target).click();
-        return true;
-      }, d);
-      if (!clickedDay) {
-        console.warn(`[fitune:reservations] no encontré el día ${d} (${label})`);
-        return false;
-      }
-      await page.waitForTimeout(400);
+      await page.waitForTimeout(300);
     }
 
-    // 4. Click "Aplicar".
+    // 4. Click "Aplicar" (botón azul del footer del picker).
     const applied = await page.evaluate(() => {
       const n = (s: string) =>
         s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-      const btns = Array.from(document.querySelectorAll("button, a, [role='button']")).filter(
-        (el) => (el as HTMLElement).offsetParent !== null
-      );
-      const apply = btns.find((el) => ["aplicar", "apply", "aceptar", "ok"].includes(n(el.textContent || "")));
-      if (apply) { (apply as HTMLElement).click(); return true; }
+      const btns = Array.from(
+        document.querySelectorAll(".v-date-footer button, button.bg-dodger-blue, button")
+      ).filter((b) => (b as HTMLElement).offsetParent !== null);
+      const apply = btns.find((b) => n(b.textContent || "") === "aplicar");
+      if (apply) {
+        (apply as HTMLElement).click();
+        return true;
+      }
       return false;
     });
     if (!applied) {
       console.warn("[fitune:reservations] no encontré el botón Aplicar del picker");
       return false;
     }
-    console.log(`[fitune:reservations] rango específico aplicado: ${startISO} → ${endISO}`);
+    console.log(`[fitune:reservations] rango aplicado vía flatpickr: ${startISO} -> ${endISO}`);
     await page.waitForTimeout(1_200);
     return true;
   } catch (e) {
-    console.warn("[fitune:reservations] selectSpecificRange falló:", String(e));
+    console.warn("[fitune:reservations] selectSpecificRange (flatpickr) falló:", String(e));
     return false;
   }
 }
