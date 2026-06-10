@@ -150,27 +150,28 @@ async function selectSpecificRange(
     }
     await page.waitForTimeout(700);
 
-    // 2. Asegurar que flatpickr esté visible. Si no, click "Fechas específicas".
+    // 2. Click la opción "Fechas específicas" (último item del dropdown). Es un
+    //    <div class="dropwdown-item ...">  (typo de FitTune) con click handler de
+    //    Vue. Click REAL de Playwright (más confiable que evaluate para Vue).
     const cal = page.locator(".flatpickr-calendar");
     if (!(await cal.first().isVisible().catch(() => false))) {
-      await page.evaluate(() => {
-        const n = (s: string) =>
-          s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-        const el = Array.from(
-          document.querySelectorAll('a, button, li, div, span, [role="option"], [role="menuitem"]')
-        ).find((e) => {
-          const he = e as HTMLElement;
-          const t = n(he.textContent || "");
-          return (
-            he.offsetParent !== null &&
-            (t === "fechas especificas" || t.includes("especific") || t.includes("personaliz"))
-          );
-        });
-        (el as HTMLElement | undefined)?.click();
-      });
-      await page.waitForTimeout(800);
+      const opcion = page
+        .locator(".dropwdown-item, .dropdown-slot")
+        .filter({ hasText: "Fechas específicas" });
+      try {
+        await opcion.first().waitFor({ state: "visible", timeout: 6_000 });
+        await opcion.first().click({ timeout: 4_000 });
+      } catch {
+        // El dropdown pudo cerrarse/no abrir: reabrir y reintentar.
+        console.warn("[fitune:reservations] reintentando abrir 'Fechas específicas'");
+        await toggle.first().click({ timeout: 4_000 }).catch(() => undefined);
+        await page.waitForTimeout(700);
+        await opcion.first().click({ timeout: 4_000 }).catch(() => undefined);
+      }
+      await page.waitForTimeout(900);
     }
-    await cal.first().waitFor({ state: "visible", timeout: 8_000 });
+    await cal.first().waitFor({ state: "visible", timeout: 12_000 });
+    console.log("[fitune:reservations] flatpickr visible");
 
     // 3. Clickear día inicio y fin por aria-label exacto (nav de mes si hace falta).
     const targets: ReadonlyArray<readonly [string, string]> = [
