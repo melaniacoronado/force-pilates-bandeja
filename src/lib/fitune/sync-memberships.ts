@@ -38,6 +38,7 @@ export interface MembershipsSyncResult {
   updated: number;
   skipped: number; // sin match de cliente, sin paquete deducible, sin precio, etc.
   detail: string; // diagnóstico (headers + conteos de skip por razón)
+  newNames: string[]; // "Cliente — Paquete" de las membresías nuevas (resumen UI)
 }
 
 // ─── Normalización de texto ──────────────────────────────────────────────────
@@ -383,6 +384,7 @@ export async function syncMembershipsFromCsv(
   // 5. Insertar nuevas / actualizar cambiadas.
   const nowIso = new Date().toISOString();
   const toInsert: Array<Record<string, unknown>> = [];
+  const toInsertNames: string[] = []; // paralelo a toInsert ("Cliente — Paquete")
   const toUpdate: Array<{ id: string; patch: Record<string, unknown> }> = [];
   let skipped =
     skipReasons.noActiva +
@@ -407,6 +409,7 @@ export async function syncMembershipsFromCsv(
         fecha_fin: m.fechaFin ?? m.fechaInicio,
         synced_at: nowIso,
       });
+      toInsertNames.push(`${m.contactoName} — ${m.paquete}`);
       continue;
     }
     // Diff: solo tocar campos cambiados. NUNCA tocar sesiones_usadas (la lleva
@@ -425,8 +428,9 @@ export async function syncMembershipsFromCsv(
     }
   }
 
-  // Ejecutar inserts en chunks.
+  // Ejecutar inserts en chunks. Recolectamos los nombres de los que entran.
   let inserted = 0;
+  const newNames: string[] = [];
   const CHUNK = 200;
   for (let i = 0; i < toInsert.length; i += CHUNK) {
     const chunk = toInsert.slice(i, i + CHUNK);
@@ -435,13 +439,16 @@ export async function syncMembershipsFromCsv(
       .insert(chunk, { count: "exact" });
     if (error) {
       // Reintentar fila por fila para no perder el resto del chunk.
-      for (const row of chunk) {
-        const { error: e1 } = await supabase.from("memberships").insert(row);
-        if (!e1) inserted++;
-        else skipped++;
+      for (let j = 0; j < chunk.length; j++) {
+        const { error: e1 } = await supabase.from("memberships").insert(chunk[j]);
+        if (!e1) {
+          inserted++;
+          newNames.push(toInsertNames[i + j]);
+        } else skipped++;
       }
     } else {
       inserted += count ?? chunk.length;
+      for (let j = 0; j < chunk.length; j++) newNames.push(toInsertNames[i + j]);
     }
   }
 
@@ -464,5 +471,5 @@ export async function syncMembershipsFromCsv(
       `clienteAmbiguo:${skipReasons.clienteAmbiguo}}`
   );
 
-  return { seen, active, inserted, updated, skipped, detail };
+  return { seen, active, inserted, updated, skipped, detail, newNames: newNames.slice(0, 30) };
 }

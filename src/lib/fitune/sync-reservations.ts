@@ -26,6 +26,7 @@ export interface ReservationsSyncResult {
   skipped: number; // sin ID de reserva / sin fecha / sin hora
   active: number; // cuántas quedaron en estado "Reservado" (info)
   detail: string; // diagnóstico (headers detectados) — se guarda en sync_runs
+  newNames: string[]; // "Cliente — Clase · fecha hora" de las reservas nuevas (UI)
 }
 
 // ─── Normalización (helpers locales; duplicados a propósito para no acoplar) ──
@@ -335,11 +336,23 @@ export async function syncReservationsFromCsv(
     }
   }
 
-  const inserted = rows.filter((r) => !existingIds.has(r.bookingId)).length;
+  const nuevas = rows.filter((r) => !existingIds.has(r.bookingId));
+  const inserted = nuevas.length;
   const updated = upsertOk - inserted < 0 ? 0 : upsertOk - inserted;
   const active = rows.filter(
     (r) => (r.estado ?? "").toLowerCase().startsWith("reserv")
   ).length;
 
-  return { seen, inserted, updated, skipped, active, detail };
+  // Nombres de las reservas nuevas para el resumen en la UI: "Cliente — Clase · D mmm HH:mm".
+  const SHORT_MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  const fechaCorta = (iso: string) => {
+    const [, m, d] = iso.split("-").map(Number);
+    return `${d} ${SHORT_MONTHS[m - 1] ?? ""}`;
+  };
+  const newNames = nuevas.slice(0, 30).map((r) => {
+    const clase = inferClassByWeekday(r.fecha);
+    return `${r.clienteNombre} — ${clase ? clase + " · " : ""}${fechaCorta(r.fecha)} ${r.hora}`;
+  });
+
+  return { seen, inserted, updated, skipped, active, detail, newNames };
 }

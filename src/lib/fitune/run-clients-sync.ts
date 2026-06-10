@@ -24,6 +24,7 @@ export interface SyncRunSummary {
   updated: number;
   skipped: number;
   seen: number;
+  newNames: string[]; // nombres de los registros nuevos (para el resumen en la UI)
   error?: string;
 }
 
@@ -139,6 +140,7 @@ export async function runClientsSync(
       updated: res.updated,
       skipped: res.skipped,
       seen: res.seen,
+      newNames: res.newNames,
     };
   } catch (err) {
     const isExpired = err instanceof FituneSessionExpiredError;
@@ -181,6 +183,7 @@ export async function runClientsSync(
       updated: 0,
       skipped: 0,
       seen: 0,
+      newNames: [],
       error: isExpired
         ? "Sesión de FitTune expirada — regenérala con 'npm run fitune:capture'."
         : msg,

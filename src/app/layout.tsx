@@ -76,7 +76,14 @@ export default function RootLayout({
       <body className="font-sans">
         {children}
         <BottomNav />
-        <Toaster position="bottom-right" richColors />
+        <Toaster
+          position="top-center"
+          richColors
+          closeButton
+          expand
+          duration={6000}
+          toastOptions={{ style: { fontSize: "14px" } }}
+        />
       </body>
     </html>
   );

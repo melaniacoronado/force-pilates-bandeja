@@ -1,14 +1,17 @@
 "use client";
 
 /**
- * Botón "Sincronizar" para /clientes.
- * Dispara la sincronización manual FitTune → app (server action) y muestra
- * cuándo fue la última corrida. La nocturna la maneja el cron de Vercel.
+ * Botón "Sincronizar" (usado en /clientes y /agenda).
+ * Dispara la sincronización manual FitTune → app (clientes + membresías + reservas)
+ * y muestra:
+ *   - un toast arriba-centro (feedback inmediato), y
+ *   - un PANEL FIJO debajo del botón con el desglose detallado + nombres de lo
+ *     nuevo, que se queda hasta que lo cierres (a veces los toasts no se ven).
  */
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, X, Check, AlertTriangle, Users, CreditCard, CalendarDays } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { es } from "date-fns/locale";
@@ -19,6 +22,7 @@ import {
 } from "@/app/clientes/sync-actions";
 import type { SyncRunSummary } from "@/lib/fitune/run-clients-sync";
 import type { MembershipsSyncRunSummary } from "@/lib/fitune/run-memberships-sync";
+import type { ReservationsSyncRunSummary } from "@/lib/fitune/run-reservations-sync";
 import { cn } from "@/lib/utils";
 
 export interface LastSyncInfo {
@@ -27,27 +31,38 @@ export interface LastSyncInfo {
   status: "running" | "success" | "error";
 }
 
+/** Resumen genérico de una parte del sync (lo común a las 3). */
+interface PartSummary {
+  ok: boolean;
+  inserted: number;
+  updated: number;
+  newNames: string[];
+  error?: string;
+}
+
+interface SyncResult {
+  at: number;
+  clientes: PartSummary | null;
+  membresias: PartSummary | null;
+  reservas: PartSummary | null;
+}
+
 export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
-  // Resultado local de la última corrida disparada desde este botón. Se muestra
-  // de inmediato sin esperar a que el server re-fetchee (que a veces no actualiza
-  // el prop si el sync falló o si hay cache).
-  const [local, setLocal] = useState<{
-    status: "success" | "error";
-    at: number;
-  } | null>(null);
+  const [local, setLocal] = useState<{ status: "success" | "error"; at: number } | null>(null);
+  // Resultado detallado de la última corrida, para el panel fijo.
+  const [result, setResult] = useState<SyncResult | null>(null);
   const running = busy || isPending;
 
   async function onClick() {
     if (running) return;
     setBusy(true);
+    setResult(null);
     const toastId = toast.loading("Sincronizando clientes…");
     try {
-      // Tres requests separados: cada uno corre en su propia función de Vercel
-      // (60s c/u). Si uno falla (timeout de red), seguimos con los demás para no
-      // perder esa parte. Orden: clientes → membresías → reservas.
+      // Tres requests separados (cada uno en su propia función de Vercel, 60s).
       let c: SyncRunSummary | null = null;
       try {
         c = await syncClientsStep();
@@ -62,7 +77,15 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         m = null;
       }
       toast.loading("Sincronizando reservas…", { id: toastId });
-      const r = await syncReservationsStep(c, m);
+      const r: ReservationsSyncRunSummary = await syncReservationsStep(c, m);
+
+      setResult({
+        at: Date.now(),
+        clientes: c,
+        membresias: m,
+        reservas: r,
+      });
+
       const cOk = c?.ok ?? false;
       const mOk = m?.ok ?? false;
       const anyOk = cOk || mOk || r.ok;
@@ -80,16 +103,12 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
           if (rChanged) parts.push(`${r.inserted} reservas`);
           msg = `Listo · ${parts.join(" · ") || "actualizado"}`;
         }
-        // Si alguna parte falló, avisar sin bloquear el éxito de las demás.
         const failed: string[] = [];
         if (!cOk) failed.push("clientes");
         if (!mOk) failed.push("membresías");
         if (!r.ok) failed.push("reservas");
         if (failed.length) {
-          toast.warning(`${msg} · ojo: falló ${failed.join(" y ")}`, {
-            id: toastId,
-            duration: 9000,
-          });
+          toast.warning(`${msg} · ojo: falló ${failed.join(" y ")}`, { id: toastId, duration: 9000 });
         } else {
           toast.success(msg, { id: toastId });
         }
@@ -106,12 +125,10 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       setLocal({ status: "error", at: Date.now() });
     } finally {
       setBusy(false);
-      // Refrescar SIEMPRE (ok o falló) para traer el último sync_run del server.
       startTransition(() => router.refresh());
     }
   }
 
-  // El estado local (recién disparado) tiene prioridad sobre el prop del server.
   const effective: LastSyncInfo | null = local
     ? {
         status: local.status,
@@ -120,15 +137,11 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       }
     : lastSync;
 
-  // Un sync real dura <60s. Si una corrida lleva >90s en "running", está muerta
-  // (la función de Vercel murió antes de cerrarla) — NO la mostramos como activa.
   const STALE_MS = 90_000;
   const isStaleRunning =
     effective?.status === "running" &&
     !running &&
-    (!effective.started_at ||
-      Date.now() - new Date(effective.started_at).getTime() > STALE_MS);
-
+    (!effective.started_at || Date.now() - new Date(effective.started_at).getTime() > STALE_MS);
   const isError = effective?.status === "error" || isStaleRunning;
 
   let label = "Nunca sincronizado";
@@ -139,37 +152,183 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   } else if (effective?.status === "error") {
     label = "Última sync falló";
   } else if (effective?.finished_at) {
-    const ago = formatDistanceToNow(new Date(effective.finished_at), {
+    label = `Sincronizado ${formatDistanceToNow(new Date(effective.finished_at), {
       addSuffix: true,
       locale: es,
-    });
-    label = `Sincronizado ${ago}`;
+    })}`;
   }
 
   return (
-    <div className="flex items-center gap-2.5">
-      <span
-        className={cn(
-          "text-[12px] font-medium",
-          isError ? "text-destructive" : "text-muted-foreground"
-        )}
-      >
-        {label}
-      </span>
+    <div className="flex w-full flex-col items-end gap-2.5">
+      <div className="flex items-center gap-2.5">
+        <span
+          className={cn(
+            "text-[12px] font-medium",
+            isError ? "text-destructive" : "text-muted-foreground"
+          )}
+        >
+          {label}
+        </span>
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={running}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full border border-border/70",
+            "bg-card px-3 py-1.5 text-[13px] font-semibold text-foreground",
+            "transition-colors hover:bg-muted disabled:opacity-60",
+            "disabled:cursor-not-allowed"
+          )}
+        >
+          <RefreshCw className={cn("w-3.5 h-3.5", running && "animate-spin")} />
+          {running ? "Sincronizando…" : "Sincronizar"}
+        </button>
+      </div>
+
+      {result && <SyncResultPanel result={result} onClose={() => setResult(null)} />}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+function toPart(
+  s:
+    | { ok: boolean; inserted: number; updated: number; newNames: string[]; error?: string }
+    | null
+): PartSummary | null {
+  if (!s) return { ok: false, inserted: 0, updated: 0, newNames: [], error: "No se pudo correr (red)." };
+  return {
+    ok: s.ok,
+    inserted: s.inserted,
+    updated: s.updated,
+    newNames: s.newNames ?? [],
+    error: s.error,
+  };
+}
+
+function SyncResultPanel({ result, onClose }: { result: SyncResult; onClose: () => void }) {
+  const parts: Array<{ key: string; label: string; icon: typeof Users; data: PartSummary | null }> = [
+    { key: "c", label: "Clientes", icon: Users, data: toPart(result.clientes) },
+    { key: "m", label: "Membresías", icon: CreditCard, data: toPart(result.membresias) },
+    { key: "r", label: "Reservas", icon: CalendarDays, data: toPart(result.reservas) },
+  ];
+  const anyFail = parts.some((p) => p.data && !p.data.ok);
+  const totalNew = parts.reduce((a, p) => a + (p.data?.inserted ?? 0), 0);
+  const totalUpd = parts.reduce((a, p) => a + (p.data?.updated ?? 0), 0);
+
+  return (
+    <div className="w-full overflow-hidden rounded-2xl border border-border/70 bg-card text-left shadow-sm">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-border/50 px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <span
+            className={cn(
+              "flex h-5 w-5 items-center justify-center rounded-full",
+              anyFail ? "bg-destructive/15 text-destructive" : "bg-success/20 text-success"
+            )}
+          >
+            {anyFail ? <AlertTriangle className="h-3 w-3" /> : <Check className="h-3 w-3" />}
+          </span>
+          <span className="text-[13px] font-bold text-foreground">
+            {totalNew === 0 && totalUpd === 0 && !anyFail
+              ? "Al día · sin cambios"
+              : `${totalNew} nuevas · ${totalUpd} actualizadas`}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-muted-foreground">
+            {formatDistanceToNow(new Date(result.at), { addSuffix: true, locale: es })}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Partes */}
+      <div className="divide-y divide-border/50">
+        {parts.map((p) => (
+          <PartRow key={p.key} label={p.label} icon={p.icon} data={p.data} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PartRow({
+  label,
+  icon: Icon,
+  data,
+}: {
+  label: string;
+  icon: typeof Users;
+  data: PartSummary | null;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!data) return null;
+
+  const changed = data.inserted + data.updated;
+  let resumen: string;
+  let tone = "text-muted-foreground";
+  if (!data.ok) {
+    resumen = "falló";
+    tone = "text-destructive";
+  } else if (changed === 0) {
+    resumen = "sin cambios";
+  } else {
+    const bits: string[] = [];
+    if (data.inserted) bits.push(`+${data.inserted} nuevas`);
+    if (data.updated) bits.push(`${data.updated} actualizadas`);
+    resumen = bits.join(" · ");
+    tone = "text-foreground";
+  }
+
+  const hasNames = data.ok && data.newNames.length > 0;
+
+  return (
+    <div className="px-4 py-2.5">
       <button
         type="button"
-        onClick={onClick}
-        disabled={running}
-        className={cn(
-          "inline-flex items-center gap-1.5 rounded-full border border-border/70",
-          "bg-card px-3 py-1.5 text-[13px] font-semibold text-foreground",
-          "transition-colors hover:bg-muted disabled:opacity-60",
-          "disabled:cursor-not-allowed"
-        )}
+        onClick={() => hasNames && setOpen((v) => !v)}
+        className={cn("flex w-full items-center gap-2.5 text-left", hasNames && "cursor-pointer")}
       >
-        <RefreshCw className={cn("w-3.5 h-3.5", running && "animate-spin")} />
-        {running ? "Sincronizando…" : "Sincronizar"}
+        <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="text-[13px] font-semibold text-foreground">{label}</span>
+        <span className={cn("ml-auto text-[12.5px] font-medium tabular-nums", tone)}>
+          {resumen}
+        </span>
       </button>
+
+      {/* Motivo del fallo */}
+      {!data.ok && data.error && (
+        <p className="mt-1 pl-[26px] text-[11.5px] leading-snug text-destructive/90">{data.error}</p>
+      )}
+
+      {/* Lista de nombres nuevos (tap para abrir) */}
+      {hasNames && (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="mt-0.5 pl-[26px] text-[11px] font-medium text-primary"
+        >
+          {open ? "Ocultar" : `Ver ${data.newNames.length} nuevas`}
+        </button>
+      )}
+      {open && hasNames && (
+        <ul className="mt-1 max-h-44 space-y-0.5 overflow-y-auto pl-[26px] pr-2">
+          {data.newNames.map((n, i) => (
+            <li key={i} className="truncate text-[12px] text-muted-foreground">
+              · {n}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

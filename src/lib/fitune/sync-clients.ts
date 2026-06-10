@@ -21,6 +21,7 @@ export interface ClientsSyncResult {
   updated: number;
   skipped: number; // sin email, o sin cambios
   detail: string; // diagnóstico (headers detectados) — se guarda en sync_runs
+  newNames: string[]; // nombres de los clientes nuevos (para el resumen en la UI)
 }
 
 // ─── Normalización ──────────────────────────────────────────────────────────
@@ -413,8 +414,12 @@ export async function syncClientsFromCsv(
     }
   }
 
-  // Ejecutar inserts en chunks.
+  // Ejecutar inserts en chunks. Recolectamos los nombres de los que entran
+  // (para el resumen detallado en la UI).
   let inserted = 0;
+  const newNames: string[] = [];
+  const fullName = (r: { nombre: string; apellido: string }) =>
+    `${r.nombre} ${r.apellido}`.trim();
   for (let i = 0; i < toInsert.length; i += CHUNK) {
     const chunk = toInsert.slice(i, i + CHUNK);
     const { error, count } = await supabase
@@ -425,11 +430,14 @@ export async function syncClientsFromCsv(
       // fila para no perder el resto.
       for (const row of chunk) {
         const { error: e1 } = await supabase.from("clients").insert(row);
-        if (!e1) inserted++;
-        else skipped++;
+        if (!e1) {
+          inserted++;
+          newNames.push(fullName(row));
+        } else skipped++;
       }
     } else {
       inserted += count ?? chunk.length;
+      for (const row of chunk) newNames.push(fullName(row));
     }
   }
 
@@ -444,5 +452,5 @@ export async function syncClientsFromCsv(
     else skipped++;
   }
 
-  return { seen, inserted, updated, skipped, detail };
+  return { seen, inserted, updated, skipped, detail, newNames: newNames.slice(0, 30) };
 }

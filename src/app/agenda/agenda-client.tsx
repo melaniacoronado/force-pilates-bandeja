@@ -108,13 +108,38 @@ function DayCard({ day }: { day: AgendaDay }) {
               Sin horarios configurados para este día.
             </p>
           ) : (
-            day.slots.map((slot) => (
-              <SlotRow key={slot.hora} slot={slot} fecha={day.fecha} />
-            ))
+            day.slots.map((slot, i) => {
+              // Separador "BREAK" entre la tanda de la mañana (≤12h) y la de la
+              // tarde (≥12h): Force abre 7-10am y 4-8pm, con hueco al mediodía.
+              const prev = i > 0 ? day.slots[i - 1] : null;
+              const showBreak =
+                prev !== null &&
+                Number(prev.hora.split(":")[0]) < 12 &&
+                Number(slot.hora.split(":")[0]) >= 12;
+              return (
+                <div key={slot.hora}>
+                  {showBreak && <BreakDivider />}
+                  <SlotRow slot={slot} fecha={day.fecha} />
+                </div>
+              );
+            })
           )}
         </div>
       )}
     </section>
+  );
+}
+
+/** Separador visual entre la tanda de la mañana y la de la tarde. */
+function BreakDivider() {
+  return (
+    <div className="flex items-center gap-2.5 px-4 py-1.5">
+      <span className="h-px flex-1 bg-border/70" />
+      <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground/70">
+        Break
+      </span>
+      <span className="h-px flex-1 bg-border/70" />
+    </div>
   );
 }
 
