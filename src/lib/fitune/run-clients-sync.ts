@@ -65,6 +65,7 @@ export async function runClientsSync(
   try {
     // Rango de fecha del reporte: "Hoy" por default (Mel sincroniza justo
     // después de dar de alta a alguien). Override opcional con FITUNE_SYNC_RANGE.
+    // (La carga histórica completa se hizo una vez por CSV import, no por aquí.)
     const range = process.env.FITUNE_SYNC_RANGE ?? "Hoy";
 
     console.log(`[sync:clients] (${trigger}) descargando CSV de FitTune (rango="${range}")...`);

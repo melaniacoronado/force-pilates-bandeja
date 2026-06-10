@@ -539,16 +539,19 @@ function jwtDatePicker(token: string): string | null {
  * Intenta bajar el CSV de contactos por la API de embed de Metabase.
  * Devuelve el CSV (texto) o null si no se pudo (para caer al scrape).
  *
- * `expectDate` (YYYY-MM-DD) = el día que esperamos en el JWT (rango "Hoy"). Como
- * la fecha va LOCKED en el JWT y el iframe se regenera al cambiar el filtro,
- * esperamos al token cuyo `date_picker` ya sea de hoy (evita leer el viejo).
+ * `expectDate` (YYYY-MM-DD) = el día que esperamos en el JWT (solo rango "Hoy";
+ * "" para otros rangos). La fecha va LOCKED en el JWT y el iframe se regenera al
+ * cambiar el filtro, así que esperamos a un token "fresco":
+ *   - Si expectDate está set → uno cuyo date_picker ya sea de hoy.
+ *   - `avoidToken` = el token que había ANTES de cambiar el rango; esperamos a
+ *     uno DISTINTO (= ya se regeneró con el rango nuevo). Evita leer el viejo.
  */
 async function fetchContactsCsvViaMetabaseApi(
   page: Page,
-  expectDate: string
+  expectDate: string,
+  avoidToken: string | null
 ): Promise<string | null> {
-  // 1. Leer el TOKEN del iframe de Metabase (frame cuyo URL es metabaseapp.com),
-  //    prefiriendo uno cuyo date_picker ya sea de hoy.
+  // 1. Leer un TOKEN "fresco" del iframe de Metabase (frame metabaseapp.com).
   let token: string | null = null;
   let mbFrame: Frame | null = null;
   let lastToken: string | null = null;
@@ -563,7 +566,9 @@ async function fetchContactsCsvViaMetabaseApi(
         lastToken = m[1];
         lastFrame = f;
         const dp = jwtDatePicker(m[1]);
-        if (dp && dp.includes(expectDate)) {
+        const dateOk = !expectDate || (dp != null && dp.includes(expectDate));
+        const fresh = !avoidToken || m[1] !== avoidToken;
+        if (dateOk && fresh) {
           token = m[1];
           mbFrame = f;
         }
@@ -572,11 +577,11 @@ async function fetchContactsCsvViaMetabaseApi(
     }
     if (!token) await page.waitForTimeout(1_000);
   }
-  // Si nunca apareció uno con la fecha de hoy pero sí hubo iframe, usar el último
+  // Si nunca apareció el token "fresco" pero sí hubo iframe, usar el último
   // (best effort; el sync es upsert no-destructivo, peor caso trae otro rango).
   if (!token && lastToken && lastFrame) {
     console.warn(
-      `[fitune:clients] token con date_picker de hoy no apareció; uso el último (dp=${jwtDatePicker(lastToken)})`
+      `[fitune:clients] token fresco no apareció; uso el último (dp=${jwtDatePicker(lastToken)})`
     );
     token = lastToken;
     mbFrame = lastFrame;
@@ -663,6 +668,19 @@ export async function fetchClientsCsvFromFitune(
     // nunca llega a idle (desperdiciaría presupuesto). Un settle corto basta.
     await page.waitForTimeout(1_500);
 
+    // Token del iframe ANTES de cambiar el rango — para esperar a que se
+    // regenere con el rango nuevo (no leer el viejo).
+    const tokenBefore = await page
+      .evaluate(() => {
+        for (const f of Array.from(document.querySelectorAll("iframe"))) {
+          const src = (f as HTMLIFrameElement).src || "";
+          const m = src.match(/metabaseapp\.com\/embed\/dashboard\/([^/?#]+)/);
+          if (m) return m[1];
+        }
+        return null;
+      })
+      .catch(() => null);
+
     // Seleccionar el rango LO ANTES posible: el filtro (#toggle-ranges) está en
     // el shell de FitTune (carga rápido) y al cambiarlo el iframe de Metabase
     // carga UNA sola vez con el rango correcto → ahorra presupuesto.
@@ -675,12 +693,14 @@ export async function fetchClientsCsvFromFitune(
     // El rango "Hoy" se traduce a date_picker = fecha de hoy en MX (la zona del
     // negocio). Para otros rangos no validamos fecha (expectDate = "").
     const expectDate = range === "Hoy" ? getMexicoToday() : "";
-    const apiCsv = await fetchContactsCsvViaMetabaseApi(page, expectDate).catch(
-      (e) => {
-        console.warn("[fitune:clients] API de Metabase tiró excepción:", String(e));
-        return null;
-      }
-    );
+    const apiCsv = await fetchContactsCsvViaMetabaseApi(
+      page,
+      expectDate,
+      tokenBefore
+    ).catch((e) => {
+      console.warn("[fitune:clients] API de Metabase tiró excepción:", String(e));
+      return null;
+    });
     if (apiCsv) return apiCsv;
     console.log("[fitune:clients] API no disponible; uso el scrape del grid (fallback).");
 
