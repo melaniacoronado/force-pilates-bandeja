@@ -328,3 +328,46 @@ export function snapHourToSchedule(
   // 3. Ninguna HH del schedule coincide.
   return { resolved: hora, snapped: false, matched: false };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CAPACIDAD POR CLASE / SLOT (para la agenda: barra de "lleno")
+// ─────────────────────────────────────────────────────────────────────────────
+/**
+ * Cuántos lugares tiene cada clase. Mel indicó que VARÍA por clase, así que esto
+ * es configurable en capas (la más específica gana):
+ *   1. CAPACITY_BY_SLOT[weekday][hora]  → un slot puntual
+ *   2. CAPACITY_BY_WEEKDAY[weekday]     → todo un día
+ *   3. DEFAULT_CAPACITY                 → fallback global
+ *
+ * Config real de Force (confirmada por Mel, 2026-06-10): TODAS las clases tienen
+ * 5 lugares, EXCEPTO Mat Pilates (jueves) que caben 10 en todos sus horarios.
+ * Si cambia, tocar solo este bloque — la agenda lo lee de aquí.
+ *
+ * weekday = índice de Date.getDay() (0=Domingo … 6=Sábado).
+ */
+export const DEFAULT_CAPACITY = 5;
+
+/** Override por día completo. Jueves (4) = Mat Pilates → 10 lugares. */
+export const CAPACITY_BY_WEEKDAY: Readonly<Record<number, number>> = {
+  4: 10, // Jueves — Mat Pilates (10 lugares)
+};
+
+/** Override por slot puntual. Ej: { 1: { "07:15": 8 } }. */
+export const CAPACITY_BY_SLOT: Readonly<
+  Record<number, Readonly<Record<string, number>>>
+> = {
+  // 5: { "16:00": 12 }, // Viernes 4pm con 12
+};
+
+/** Capacidad (lugares) de un slot concreto (YYYY-MM-DD + "HH:mm"). */
+export function getCapacity(isoDate: string, hora: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return DEFAULT_CAPACITY;
+  const [, y, m, d] = match;
+  const wd = new Date(Number(y), Number(m) - 1, Number(d)).getDay();
+  const slot = CAPACITY_BY_SLOT[wd]?.[hora];
+  if (typeof slot === "number") return slot;
+  const day = CAPACITY_BY_WEEKDAY[wd];
+  if (typeof day === "number") return day;
+  return DEFAULT_CAPACITY;
+}

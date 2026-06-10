@@ -209,3 +209,32 @@ export interface ClienteDetalle extends ClienteListItem {
   created_at: string;
   memberships: MembershipRow[];
 }
+
+// ─── Agenda (calendario de clases) ──────────────────────────────────────────
+
+/** Una persona reservada en un slot. */
+export interface AgendaPerson {
+  nombre: string;
+  asistio: boolean; // Asistencia = "Asistió"
+  cancelada: boolean; // Estado = "Cancelado"
+  origen: string | null; // Wellhub / Totalpass / Webapp
+}
+
+/** Un horario (slot) dentro de un día, con su ocupación. */
+export interface AgendaSlot {
+  hora: string; // "HH:mm"
+  reservados: number; // reservas activas (no canceladas)
+  capacidad: number;
+  personas: AgendaPerson[]; // incluye canceladas (marcadas)
+}
+
+/** Un día de la agenda con su clase fija y sus slots. */
+export interface AgendaDay {
+  fecha: string; // YYYY-MM-DD
+  diaLabel: string; // "Hoy" / "Mañana" / "Jueves 12"
+  weekdayName: string; // "Jueves"
+  clase: string | null; // clase fija del día (null = domingo/cerrado)
+  cerrado: boolean;
+  slots: AgendaSlot[];
+  totalReservados: number;
+}

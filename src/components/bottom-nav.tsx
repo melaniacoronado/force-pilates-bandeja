@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Inbox, Users } from "lucide-react";
+import { Inbox, Users, CalendarDays } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
  */
 const NAV = [
   { href: "/bandeja",  label: "Bandeja",  icon: Inbox },
+  { href: "/agenda",   label: "Agenda",   icon: CalendarDays },
   { href: "/clientes", label: "Clientes", icon: Users },
 ] as const;
 
@@ -42,7 +43,7 @@ export function BottomNav() {
       aria-label="Navegación principal"
     >
       <div className="mx-auto max-w-2xl px-2 sm:px-6">
-        <div className="grid grid-cols-2 gap-1">
+        <div className="grid grid-cols-3 gap-1">
           {NAV.map(({ href, label, icon: Icon }) => {
             const active = isActive(pathname, href);
             return (

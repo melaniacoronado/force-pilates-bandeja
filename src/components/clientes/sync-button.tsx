@@ -12,8 +12,13 @@ import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { es } from "date-fns/locale";
-import { syncClientsStep, syncMembershipsStep } from "@/app/clientes/sync-actions";
+import {
+  syncClientsStep,
+  syncMembershipsStep,
+  syncReservationsStep,
+} from "@/app/clientes/sync-actions";
 import type { SyncRunSummary } from "@/lib/fitune/run-clients-sync";
+import type { MembershipsSyncRunSummary } from "@/lib/fitune/run-memberships-sync";
 import { cn } from "@/lib/utils";
 
 export interface LastSyncInfo {
@@ -40,9 +45,9 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
     setBusy(true);
     const toastId = toast.loading("Sincronizando clientes…");
     try {
-      // Dos requests separados: cada uno corre en su propia función de Vercel
-      // (60s c/u). Si clientes falla (timeout de red), igual seguimos a
-      // membresías para no perder esa parte.
+      // Tres requests separados: cada uno corre en su propia función de Vercel
+      // (60s c/u). Si uno falla (timeout de red), seguimos con los demás para no
+      // perder esa parte. Orden: clientes → membresías → reservas.
       let c: SyncRunSummary | null = null;
       try {
         c = await syncClientsStep();
@@ -50,31 +55,47 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         c = null;
       }
       toast.loading("Sincronizando membresías…", { id: toastId });
-      const m = await syncMembershipsStep(c);
+      let m: MembershipsSyncRunSummary | null = null;
+      try {
+        m = await syncMembershipsStep();
+      } catch {
+        m = null;
+      }
+      toast.loading("Sincronizando reservas…", { id: toastId });
+      const r = await syncReservationsStep(c, m);
       const cOk = c?.ok ?? false;
-      const anyOk = cOk || m.ok;
+      const mOk = m?.ok ?? false;
+      const anyOk = cOk || mOk || r.ok;
       if (anyOk) {
         const cChanged = (c?.inserted || 0) + (c?.updated || 0);
-        const mChanged = (m.inserted || 0) + (m.updated || 0);
+        const mChanged = (m?.inserted || 0) + (m?.updated || 0);
+        const rChanged = (r.inserted || 0) + (r.updated || 0);
         let msg: string;
-        if (cChanged === 0 && mChanged === 0) {
+        if (cChanged === 0 && mChanged === 0 && rChanged === 0) {
           msg = "Al día · sin cambios nuevos";
         } else {
           const parts: string[] = [];
-          if (cChanged) parts.push(`${c?.inserted ?? 0} clientes nuevos`);
-          if (mChanged) parts.push(`${m.inserted} membresías nuevas`);
+          if (cChanged) parts.push(`${c?.inserted ?? 0} clientes`);
+          if (mChanged) parts.push(`${m?.inserted ?? 0} membresías`);
+          if (rChanged) parts.push(`${r.inserted} reservas`);
           msg = `Listo · ${parts.join(" · ") || "actualizado"}`;
         }
-        // Si una de las dos partes falló, avisar sin bloquear el éxito de la otra.
-        if (!cOk || !m.ok) {
-          const cual = !cOk ? "clientes" : "membresías";
-          toast.warning(`${msg} · ojo: falló ${cual}`, { id: toastId, duration: 9000 });
+        // Si alguna parte falló, avisar sin bloquear el éxito de las demás.
+        const failed: string[] = [];
+        if (!cOk) failed.push("clientes");
+        if (!mOk) failed.push("membresías");
+        if (!r.ok) failed.push("reservas");
+        if (failed.length) {
+          toast.warning(`${msg} · ojo: falló ${failed.join(" y ")}`, {
+            id: toastId,
+            duration: 9000,
+          });
         } else {
           toast.success(msg, { id: toastId });
         }
         setLocal({ status: "success", at: Date.now() });
       } else {
-        toast.error(c?.error ?? m.error ?? "No se pudo sincronizar", {
+        toast.error(c?.error ?? m?.error ?? r.error ?? "No se pudo sincronizar", {
           id: toastId,
           duration: 9000,
         });
