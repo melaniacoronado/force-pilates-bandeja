@@ -149,7 +149,7 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
           <div className="relative">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-[16px] h-[16px] text-muted-foreground pointer-events-none" />
             <input
-              type="search"
+              type="text"
               inputMode="search"
               autoCorrect="off"
               autoCapitalize="off"
