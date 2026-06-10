@@ -70,6 +70,53 @@ export async function ensureFituneSession(page: Page): Promise<void> {
 }
 
 /**
+ * Variante SIN navegación: valida la sesión sobre la página YA navegada (p.ej.
+ * el flujo de export ya hizo `page.goto(<reporte>)`). Evita la navegación extra
+ * al home — que pasa por Cloudflare y cuesta ~10-15s en Browserbase — cuando ya
+ * vamos directo al destino. Úsala DESPUÉS de navegar a una URL bajo /app/.
+ *
+ * Lanza `FituneSessionExpiredError` si ve login o challenge de Cloudflare.
+ */
+export async function assertFituneSessionOnPage(page: Page): Promise<void> {
+  // Margen corto para redirects / boot del SPA.
+  await page.waitForTimeout(800);
+
+  let url = page.url();
+  let title = "(no title)";
+  try {
+    title = await page.title();
+  } catch {}
+
+  if (/just a moment/i.test(title) || url.includes("__cf_chl_")) {
+    await throwSessionExpired(
+      `Cloudflare challenge activo (title="${title}", url=${url})`
+    );
+  }
+
+  if (url.includes("/app/")) {
+    console.log("[fitune:auth] Sesión activa (check in-page). URL:", url);
+    return;
+  }
+
+  if (url.includes("/login")) {
+    await throwSessionExpired(
+      `redirigido a login (url=${url}, title="${title}")`
+    );
+  }
+
+  // Última oportunidad: esperar a que el SPA aterrice en /app/.
+  try {
+    await page.waitForURL("**/app/**", { timeout: 8_000 });
+    url = page.url();
+    console.log("[fitune:auth] Sesión activa tras espera SPA. URL:", url);
+  } catch {
+    await throwSessionExpired(
+      `URL inesperada (url=${url}, title="${title}")`
+    );
+  }
+}
+
+/**
  * @deprecated Mantenido temporalmente para que código existente compile.
  * Equivale a `ensureFituneSession`.
  */

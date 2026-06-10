@@ -1,36 +1,42 @@
 /**
  * export-clients.ts
- * Lee los contactos de FitTune desde el reporte
+ * Baja los contactos de FitTune desde el reporte
  *   Analítica → Reportes → "Detalles de contacto"
  *   URL: https://admin.fitune.io/admin/app/custom-reports/contact-details
- * (confirmado por Mel con screenshots, 2026-06-08).
  *
- * Por qué SCRAPING de la tabla y no el botón de descarga:
- *   El ícono de descarga del reporte es `data-testid="export-as-pdf-button"` /
- *   aria-label="Download as PDF" → exporta **PDF**, no CSV. Parsear un PDF de
- *   tabla es frágil. Como solo traemos una ventana chica ("Hoy" para el botón
- *   manual, "Ayer" para el cron = pocas filas), leer la tabla ya renderizada en
- *   el DOM es más simple y robusto. Devolvemos un CSV armado a mano para reusar
- *   el parser/upsert existente (sync-clients.ts) sin cambios.
+ * Camino PRINCIPAL (2026-06-09): API de embed de Metabase, NO scraping.
+ *   El reporte es un dashboard de Metabase embebido en un iframe. Su export CSV
+ *   ("..." → "Download results" → .csv → Download) pega a:
+ *     https://fitune.metabaseapp.com/api/embed/dashboard/{JWT}/dashcard/1383/card/719/csv?parameters=...&format_rows=true
+ *   El {JWT} (token corto, ~10 min) viene en el src del iframe y lleva LOCKED el
+ *   provider (tenant de Force) y el rango de fecha (date_picker). Leemos el token
+ *   del iframe y hacemos fetch del CSV — sin renderizar/scrapear el grid (que es
+ *   lo que tardaba >50s y tronaba el timeout de Vercel). Ver
+ *   `fetchContactsCsvViaMetabaseApi`.
+ *
+ * Fallback: si la API no responde, caemos al SCRAPE del grid (código abajo).
+ *
+ * El CSV de "Download results" trae headers en español: Fecha de creación,
+ * Nombre (COMPLETO), Correo, Segmento, …, Móvil, …, Total recibido, **ID**.
+ * La columna ID = fitune_id (antes se perdía por virtualización). El parser
+ * (`sync-clients.ts: detectColumns`) ya mapea todo: Nombre→nombre (se parte),
+ * Correo→email, Móvil→teléfono, ID→fitune_id. Matching por fitune_id (fallback
+ * email).
  *
  * Por qué Browserbase: admin.fitune.io está detrás de Cloudflare Turnstile con
- * `cf_clearance` atado a IP residencial. Browserbase corre el browser headed en
- * IP residencial con stealth (igual que las escrituras).
+ * `cf_clearance` atado a IP residencial. Browserbase pasa el Cloudflare para
+ * poder leer el token del iframe. (El endpoint de Metabase NO está tras
+ * Cloudflare — se autentica solo con el JWT.)
  *
- * Columnas del reporte: #, Fecha de creación, Nombre (COMPLETO, no separado),
- * Correo, Segmento, Fecha de nacimiento, Edad, Género, Móvil. El parser detecta
- * columnas difuso: Nombre→nombre (se parte), Correo→email, Móvil→teléfono. NO hay
- * ID de FitTune → el matching cae a email.
- *
- * Filtro "Fecha de creación" (dropdown con opciones exactas): Hoy · Ayer ·
- * Semana anterior · 7 días anteriores · 30 días anteriores · Mes anterior ·
- * 3 meses anteriores · 12 meses anteriores · Fechas específicas. Manual="Hoy",
- * cron="Ayer" (ver run-clients-sync.ts).
+ * Filtro "Fecha de creación" (dropdown): Hoy · Ayer · Semana anterior · 7 días ·
+ * 30 días · Mes anterior · 3 meses · 12 meses · Fechas específicas. Manual="Hoy".
+ * El rango elegido se refleja en el date_picker del JWT.
  */
 
 import type { Page, Frame } from "playwright-core";
 import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
-import { ensureFituneSession } from "./auth";
+import { assertFituneSessionOnPage } from "./auth";
+import { getMexicoToday } from "@/lib/dates";
 
 const BASE = "https://admin.fitune.io/admin";
 const REPORT_PATH = "/app/custom-reports/contact-details";
@@ -91,7 +97,7 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
       await toggle.first().waitFor({ state: "visible", timeout: 12_000 });
       await toggle.first().click({ timeout: 6_000 });
       opened = true;
-      console.log("[fitune:export] trigger #toggle-ranges clickeado");
+      console.log("[fitune:clients] trigger #toggle-ranges clickeado");
     } catch {
       // Fallback por texto exacto del rango (ahora incluye <a>).
       opened = await page.evaluate((ranges: string[]) => {
@@ -123,7 +129,7 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
     }
 
     if (!opened) {
-      console.warn("[fitune:export] no encontré el trigger del filtro de fecha");
+      console.warn("[fitune:clients] no encontré el trigger del filtro de fecha");
       return false;
     }
     await page.waitForTimeout(700);
@@ -158,19 +164,19 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
     }, label);
 
     if (clicked) {
-      console.log(`[fitune:export] filtro de fecha → "${label}"`);
+      console.log(`[fitune:clients] filtro de fecha → "${label}"`);
       // El grid se re-renderiza en el iframe; ese wait lo cubre la función
       // principal (poll de frames). Aquí solo un settle corto.
       await page.waitForTimeout(1_000);
     } else {
       console.warn(
-        `[fitune:export] no pude clickear la opción "${label}"; dejo el filtro actual`
+        `[fitune:clients] no pude clickear la opción "${label}"; dejo el filtro actual`
       );
       await page.keyboard.press("Escape").catch(() => undefined);
     }
     return clicked;
   } catch (e) {
-    console.warn("[fitune:export] selectDateRange falló (no bloqueante):", String(e));
+    console.warn("[fitune:clients] selectDateRange falló (no bloqueante):", String(e));
     return false;
   }
 }
@@ -494,9 +500,134 @@ async function scrollGrid(
   return false;
 }
 
+// ── Camino rápido: API de embed de Metabase ──────────────────────────────────
+// El reporte de contactos es un dashboard de Metabase embebido en un iframe. El
+// botón "..." → "Download results" → CSV pega a:
+//   https://fitune.metabaseapp.com/api/embed/dashboard/{TOKEN}/dashcard/{D}/card/{C}/csv?parameters=...&format_rows=true
+// donde TOKEN es un JWT corto (~10 min) que FitTune genera y mete en el src del
+// iframe. El JWT lleva LOCKED el provider (tenant de Force) y el rango de fecha
+// (date_picker). Los params del query son los OTROS filtros (todos null).
+//
+// Sacar el CSV por aquí evita renderizar/scrapear el grid (lo lento que tronaba
+// el timeout): solo necesitamos leer el TOKEN del iframe y hacer un fetch.
+// dashcard/card/dashboard son estables; se pueden overridear por env si cambian.
+const MB_DASHCARD = process.env.FITUNE_CONTACTS_DASHCARD ?? "1383";
+const MB_CARD = process.env.FITUNE_CONTACTS_CARD ?? "719";
+// Query `parameters` (los filtros enabled, todos null) — copiado tal cual del
+// request real (2026-06-09). Doble-encodeado a propósito (así viaja en la URL).
+const MB_PARAMS =
+  "%7B%22mes_de_cumplea%25C3%25B1os%22%3Anull%2C%22nombre%22%3Anull%2C%22correo%22%3Anull%2C%22segmento%22%3Anull%2C%22origen_de_prospecto%22%3Anull%2C%22estado_de_exenci%25C3%25B3n_de_responsabilidad%22%3Anull%2C%22compr%25C3%25B3_oferta_inicial%22%3Anull%2C%22membres%25C3%25ADas_activas%22%3Anull%7D";
+
+/** Decodifica el `date_picker` del payload del JWT de embed (sin verificar firma). */
+function jwtDatePicker(token: string): string | null {
+  try {
+    const payload = token.split(".")[1];
+    if (!payload) return null;
+    const json = JSON.parse(
+      Buffer.from(
+        payload.replace(/-/g, "+").replace(/_/g, "/"),
+        "base64"
+      ).toString("utf8")
+    );
+    return json?.params?.date_picker ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Devuelve un CSV (armado a mano desde el scrape de la tabla) con los contactos
- * del reporte para el rango pedido.
+ * Intenta bajar el CSV de contactos por la API de embed de Metabase.
+ * Devuelve el CSV (texto) o null si no se pudo (para caer al scrape).
+ *
+ * `expectDate` (YYYY-MM-DD) = el día que esperamos en el JWT (rango "Hoy"). Como
+ * la fecha va LOCKED en el JWT y el iframe se regenera al cambiar el filtro,
+ * esperamos al token cuyo `date_picker` ya sea de hoy (evita leer el viejo).
+ */
+async function fetchContactsCsvViaMetabaseApi(
+  page: Page,
+  expectDate: string
+): Promise<string | null> {
+  // 1. Leer el TOKEN del iframe de Metabase (frame cuyo URL es metabaseapp.com),
+  //    prefiriendo uno cuyo date_picker ya sea de hoy.
+  let token: string | null = null;
+  let mbFrame: Frame | null = null;
+  let lastToken: string | null = null;
+  let lastFrame: Frame | null = null;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline && !token) {
+    for (const f of page.frames()) {
+      const m = f
+        .url()
+        .match(/metabaseapp\.com\/embed\/dashboard\/([^/?#]+)/);
+      if (m) {
+        lastToken = m[1];
+        lastFrame = f;
+        const dp = jwtDatePicker(m[1]);
+        if (dp && dp.includes(expectDate)) {
+          token = m[1];
+          mbFrame = f;
+        }
+        break;
+      }
+    }
+    if (!token) await page.waitForTimeout(1_000);
+  }
+  // Si nunca apareció uno con la fecha de hoy pero sí hubo iframe, usar el último
+  // (best effort; el sync es upsert no-destructivo, peor caso trae otro rango).
+  if (!token && lastToken && lastFrame) {
+    console.warn(
+      `[fitune:clients] token con date_picker de hoy no apareció; uso el último (dp=${jwtDatePicker(lastToken)})`
+    );
+    token = lastToken;
+    mbFrame = lastFrame;
+  }
+  if (!token || !mbFrame) {
+    console.warn("[fitune:clients] no encontré el token del iframe de Metabase");
+    return null;
+  }
+
+  const csvUrl =
+    `https://fitune.metabaseapp.com/api/embed/dashboard/${token}` +
+    `/dashcard/${MB_DASHCARD}/card/${MB_CARD}/csv` +
+    `?parameters=${MB_PARAMS}&format_rows=true&pivot_results=false`;
+
+  console.log("[fitune:clients] pidiendo CSV directo a Metabase embed API...");
+  // 2. Fetch DESDE el frame (same-origin metabaseapp.com → sin CORS). El embed
+  //    autentica por el JWT en la URL, no por cookies (credentials: omit).
+  const res = await mbFrame
+    .evaluate(async (url: string) => {
+      try {
+        const r = await fetch(url, { credentials: "omit" });
+        const text = await r.text();
+        return { ok: r.ok, status: r.status, text };
+      } catch (e) {
+        return { ok: false, status: -1, text: String(e) };
+      }
+    }, csvUrl)
+    .catch(() => null);
+
+  if (!res || !res.ok) {
+    console.warn(
+      `[fitune:clients] CSV API falló (status=${res?.status ?? "?"}). Caigo a scrape.`
+    );
+    return null;
+  }
+  const head = res.text.slice(0, 400).toLowerCase();
+  if (!/correo|nombre|email|mail/.test(head)) {
+    console.warn(
+      "[fitune:clients] respuesta API no parece CSV de contactos. Caigo a scrape."
+    );
+    return null;
+  }
+  console.log(
+    `[fitune:clients] CSV recibido de Metabase API (${res.text.length} chars)`
+  );
+  return res.text;
+}
+
+/**
+ * Devuelve un CSV con los contactos del reporte para el rango pedido.
+ * Camino principal: API de embed de Metabase (rápido). Fallback: scrape del grid.
  */
 export async function fetchClientsCsvFromFitune(
   opts: ExportOptions = {}
@@ -509,21 +640,24 @@ export async function fetchClientsCsvFromFitune(
     const ctx = await getAuthenticatedContext();
     browser = ctx.browser;
     const page = await ctx.context.newPage();
-    await ensureFituneSession(page);
 
-    console.log(`[fitune:export] Navegando a ${REPORT_PATH} (rango="${range}")...`);
+    // Navegamos DIRECTO al reporte (evitamos la navegación extra al home que
+    // hacía ensureFituneSession — cada paso por Cloudflare cuesta ~10-15s en
+    // Browserbase). La sesión se valida sobre esta misma página.
+    console.log(`[fitune:clients] Navegando directo a ${REPORT_PATH} (rango="${range}")...`);
     await page.goto(`${BASE}${REPORT_PATH}`, {
       waitUntil: "domcontentloaded",
       timeout: 45_000,
     });
-    console.log("[fitune:export] URL:", page.url());
+    await assertFituneSessionOnPage(page);
+    console.log("[fitune:clients] URL:", page.url());
 
     await page
       .getByText("Detalles de contacto", { exact: false })
       .first()
       .waitFor({ state: "visible", timeout: 30_000 })
       .catch(() =>
-        console.warn("[fitune:export] heading del reporte no apareció en 30s")
+        console.warn("[fitune:clients] heading del reporte no apareció en 30s")
       );
     // NO esperamos networkidle: el iframe de Metabase mantiene la red ocupada y
     // nunca llega a idle (desperdiciaría presupuesto). Un settle corto basta.
@@ -533,6 +667,22 @@ export async function fetchClientsCsvFromFitune(
     // el shell de FitTune (carga rápido) y al cambiarlo el iframe de Metabase
     // carga UNA sola vez con el rango correcto → ahorra presupuesto.
     await selectDateRange(page, range);
+
+    // ── Camino rápido: pedir el CSV a la API de embed de Metabase ────────────
+    // Evita renderizar/scrapear el grid (lo lento). Si funciona, salimos ya.
+    // Pequeño settle para que el iframe se regenere con el JWT del rango elegido.
+    await page.waitForTimeout(2_000);
+    // El rango "Hoy" se traduce a date_picker = fecha de hoy en MX (la zona del
+    // negocio). Para otros rangos no validamos fecha (expectDate = "").
+    const expectDate = range === "Hoy" ? getMexicoToday() : "";
+    const apiCsv = await fetchContactsCsvViaMetabaseApi(page, expectDate).catch(
+      (e) => {
+        console.warn("[fitune:clients] API de Metabase tiró excepción:", String(e));
+        return null;
+      }
+    );
+    if (apiCsv) return apiCsv;
+    console.log("[fitune:clients] API no disponible; uso el scrape del grid (fallback).");
 
     // El grid (tabla) vive DENTRO del iframe de Metabase
     // (fitune.metabaseapp.com/embed/dashboard/...). Esperamos a que aparezca en
@@ -557,8 +707,8 @@ export async function fetchClientsCsvFromFitune(
       }
       console.log(
         found
-          ? "[fitune:export] grid detectado en iframe de Metabase"
-          : "[fitune:export] grid NO apareció en 38s; intento scrape igual"
+          ? "[fitune:clients] grid detectado en iframe de Metabase"
+          : "[fitune:clients] grid NO apareció en 38s; intento scrape igual"
       );
     }
 
@@ -611,7 +761,7 @@ export async function fetchClientsCsvFromFitune(
     const headers = Array.from(headerSet);
     const rows = Array.from(byKey.values());
     console.log(
-      `[fitune:export] scrape OK · ${rows.length} filas · headers=[${headers.join(" | ")}]`
+      `[fitune:clients] scrape OK · ${rows.length} filas · headers=[${headers.join(" | ")}]`
     );
 
     // Si no hay header de correo en absoluto, algo está raro.

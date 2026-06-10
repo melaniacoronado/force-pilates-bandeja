@@ -27,7 +27,7 @@
 
 import type { Page } from "playwright-core";
 import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
-import { ensureFituneSession } from "./auth";
+import { assertFituneSessionOnPage } from "./auth";
 
 const BASE = "https://admin.fitune.io/admin";
 const REPORT_PATH = "/app/user_partner_memberships";
@@ -61,7 +61,6 @@ export async function fetchMembershipsCsvFromFitune(): Promise<string> {
     const ctx = await getAuthenticatedContext();
     browser = ctx.browser;
     const page = await ctx.context.newPage();
-    await ensureFituneSession(page);
 
     // Buffers para las capas de captura.
     const candidateResponses: string[] = [];
@@ -102,6 +101,7 @@ export async function fetchMembershipsCsvFromFitune(): Promise<string> {
       waitUntil: "domcontentloaded",
       timeout: 45_000,
     });
+    await assertFituneSessionOnPage(page);
     console.log("[fitune:memberships] URL:", page.url());
 
     // Esperar a que el shell del reporte cargue (título o botón Exportar).

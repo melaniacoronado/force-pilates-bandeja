@@ -53,13 +53,13 @@ export async function runMembershipsSync(
     .single();
 
   if (insErr || !run) {
-    console.error("[sync:mem] ⚠️ no se pudo crear sync_runs:", insErr?.message);
+    console.error("[sync:memberships] ⚠️ no se pudo crear sync_runs:", insErr?.message);
   }
   const runId: string | null = run?.id ?? null;
-  console.log(`[sync:mem] sync_run creado runId=${runId}`);
+  console.log(`[sync:memberships] sync_run creado runId=${runId}`);
 
   try {
-    console.log(`[sync:mem] (${trigger}) descargando CSV de membresías...`);
+    console.log(`[sync:memberships] (${trigger}) descargando CSV de membresías...`);
     // Deadline interno para abortar antes de que Vercel mate la función.
     const DEADLINE_MS = 40_000;
     const csv = await Promise.race([
@@ -79,10 +79,10 @@ export async function runMembershipsSync(
       ),
     ]);
 
-    console.log("[sync:mem] parseando + upserting...");
+    console.log("[sync:memberships] parseando + upserting...");
     const res = await syncMembershipsFromCsv(csv);
     console.log(
-      `[sync:mem] OK · activas=${res.active} · +${res.inserted} nuevas, ${res.updated} actualizadas, ${res.skipped} omitidas`
+      `[sync:memberships] OK · activas=${res.active} · +${res.inserted} nuevas, ${res.updated} actualizadas, ${res.skipped} omitidas`
     );
 
     if (runId) {
@@ -98,7 +98,7 @@ export async function runMembershipsSync(
           finished_at: new Date().toISOString(),
         })
         .eq("id", runId);
-      if (upErr) console.error("[sync:mem] ⚠️ update a 'success' falló:", upErr.message);
+      if (upErr) console.error("[sync:memberships] ⚠️ update a 'success' falló:", upErr.message);
     }
 
     const huboCambios = res.inserted > 0 || res.updated > 0;
@@ -132,7 +132,7 @@ export async function runMembershipsSync(
       /[\u0000-\u001f\u007f]/g,
       ""
     );
-    console.error("[sync:mem] ERROR:", msg);
+    console.error("[sync:memberships] ERROR:", msg);
 
     if (runId) {
       await supabase

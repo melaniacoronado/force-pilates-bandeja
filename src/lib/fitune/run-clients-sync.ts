@@ -57,21 +57,21 @@ export async function runClientsSync(
     .single();
 
   if (insErr || !run) {
-    console.error("[sync] ⚠️ no se pudo crear sync_runs:", insErr?.message);
+    console.error("[sync:clients] ⚠️ no se pudo crear sync_runs:", insErr?.message);
   }
   const runId: string | null = run?.id ?? null;
-  console.log(`[sync] sync_run creado runId=${runId}`);
+  console.log(`[sync:clients] sync_run creado runId=${runId}`);
 
   try {
     // Rango de fecha del reporte: "Hoy" por default (Mel sincroniza justo
     // después de dar de alta a alguien). Override opcional con FITUNE_SYNC_RANGE.
     const range = process.env.FITUNE_SYNC_RANGE ?? "Hoy";
 
-    console.log(`[sync] (${trigger}) descargando CSV de FitTune (rango="${range}")...`);
+    console.log(`[sync:clients] (${trigger}) descargando CSV de FitTune (rango="${range}")...`);
     // Deadline interno: si el reporte de Metabase tarda demasiado, abortamos
     // ANTES de que Vercel mate la función (60s en Hobby) para poder marcar la
     // corrida como error y no dejarla colgada en 'running'.
-    const DEADLINE_MS = 48_000;
+    const DEADLINE_MS = 54_000;
     const csv = await Promise.race([
       fetchClientsCsvFromFitune({ range }),
       new Promise<never>((_, reject) =>
@@ -79,7 +79,7 @@ export async function runClientsSync(
           () =>
             reject(
               new Error(
-                "Tiempo agotado (~48s): el reporte de Metabase tardó demasiado en " +
+                "Tiempo agotado (~54s): el reporte de Metabase tardó demasiado en " +
                   "cargar dentro de Browserbase. En Vercel Hobby el límite es 60s. " +
                   "Considera Vercel Pro (300s) o reducir el rango."
               )
@@ -89,11 +89,11 @@ export async function runClientsSync(
       ),
     ]);
 
-    console.log("[sync] parseando + upserting...");
+    console.log("[sync:clients] parseando + upserting...");
     const res = await syncClientsFromCsv(csv);
 
     console.log(
-      `[sync] OK · +${res.inserted} nuevos, ${res.updated} actualizados, ${res.skipped} sin cambio`
+      `[sync:clients] OK · +${res.inserted} nuevos, ${res.updated} actualizados, ${res.skipped} sin cambio`
     );
 
     if (runId) {
@@ -109,8 +109,8 @@ export async function runClientsSync(
           finished_at: new Date().toISOString(),
         })
         .eq("id", runId);
-      if (upErr) console.error("[sync] ⚠️ update a 'success' falló:", upErr.message);
-      else console.log(`[sync] runId=${runId} marcado success`);
+      if (upErr) console.error("[sync:clients] ⚠️ update a 'success' falló:", upErr.message);
+      else console.log(`[sync:clients] runId=${runId} marcado success`);
     }
 
     // Push al terminar la sincronización:
@@ -148,7 +148,7 @@ export async function runClientsSync(
       /[\u0000-\u001f\u007f]/g,
       ""
     );
-    console.error("[sync] ERROR:", msg);
+    console.error("[sync:clients] ERROR:", msg);
 
     if (runId) {
       const { error: upErr } = await supabase
@@ -159,7 +159,7 @@ export async function runClientsSync(
           finished_at: new Date().toISOString(),
         })
         .eq("id", runId);
-      if (upErr) console.error("[sync] ⚠️ update a 'error' falló:", upErr.message);
+      if (upErr) console.error("[sync:clients] ⚠️ update a 'error' falló:", upErr.message);
     }
 
     if (notify) {
