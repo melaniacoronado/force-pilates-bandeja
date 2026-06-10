@@ -13,13 +13,19 @@
  * a Estado="Activa" lo hace `syncMembershipsFromCsv` en código (decisión de Mel).
  * Por eso NO aplicamos filtro de fecha aquí — bajamos todo y filtramos local.
  *
- * Estrategia de captura (capas, con diagnóstico agresivo para la 1ª corrida):
- *   1. Capturar la RESPONSE de red cuyo body parezca el CSV (header con
- *      "Contacto" + "Ganancia"/"Membresía"). Cubre exports vía XHR/fetch.
- *   2. Si capturamos la URL del request de export → re-fetch in-page con
- *      credentials (cookies de FitTune) y validar la firma del CSV.
+ * CONFIRMADO 2026-06-10: el "Exportar" arma el CSV en el navegador (Blob) y lo
+ * descarga SIN pegarle a ningún endpoint (las "URLs candidatas" eran puro Google
+ * Analytics). Por eso la captura principal es el HOOK del blob.
+ *
+ * Estrategia de captura (capas):
+ *   0. HOOK anti-blob (LA que aplica): antes de clickear, override de
+ *      URL.createObjectURL + del click de <a download> para leer el texto del CSV
+ *      directo de memoria (blob: o data:). Ver el page.evaluate más abajo.
+ *   1. Capturar la RESPONSE de red cuyo body parezca el CSV (por si cambian a
+ *      export por endpoint).
+ *   2. Re-fetch in-page de una URL de export candidata.
  *   3. (DEV/local) evento `download` → createReadStream.
- *   4. Si todo falla → throw con diag rico (para ajustar selectores/mecanismo).
+ *   4. Si todo falla → throw con diag rico (para ajustar el mecanismo).
  *
  * Browserbase: igual que el resto, admin.fitune.io está tras Cloudflare Turnstile
  * con cf_clearance atado a IP residencial.
@@ -121,6 +127,68 @@ export async function fetchMembershipsCsvFromFitune(): Promise<string> {
       )
       .first();
 
+    // ── Hook anti-blob (capa 0, la que aplica acá) ───────────────────────────
+    // El "Exportar" de FitTune arma el CSV en el navegador (Blob) y lo descarga
+    // sin pegarle a ningún endpoint (confirmado 2026-06-10: las "URLs candidatas"
+    // eran puro Google Analytics). En Browserbase no podemos leer los bytes de un
+    // download. Solución: interceptar la creación del blob ANTES de la descarga,
+    // hookeando URL.createObjectURL y el click de <a download> (blob: o data:),
+    // y leer el texto del CSV directo de memoria.
+    await page
+      .evaluate(() => {
+        const w = window as unknown as { __csvCapture?: string | null };
+        w.__csvCapture = null;
+        const looks = (t: string) =>
+          /contacto|membres|ganancia|estado|m[eé]todo de pago/i.test(
+            t.slice(0, 800)
+          );
+        const origCreate = URL.createObjectURL.bind(URL);
+        URL.createObjectURL = ((obj: Blob | MediaSource) => {
+          try {
+            if (obj instanceof Blob) {
+              obj
+                .text()
+                .then((t) => {
+                  if (looks(t)) w.__csvCapture = t;
+                })
+                .catch(() => undefined);
+            }
+          } catch {
+            /* no-op */
+          }
+          return origCreate(obj as Blob);
+        }) as typeof URL.createObjectURL;
+
+        const origClick = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+          try {
+            const href = this.href || "";
+            if (this.hasAttribute("download")) {
+              if (href.startsWith("data:")) {
+                const comma = href.indexOf(",");
+                const meta = href.slice(0, comma);
+                let data = href.slice(comma + 1);
+                data = /base64/i.test(meta) ? atob(data) : decodeURIComponent(data);
+                if (looks(data)) w.__csvCapture = data;
+              } else if (href.startsWith("blob:")) {
+                fetch(href)
+                  .then((r) => r.text())
+                  .then((t) => {
+                    if (looks(t)) w.__csvCapture = t;
+                  })
+                  .catch(() => undefined);
+              }
+            }
+          } catch {
+            /* no-op */
+          }
+          return origClick.call(this);
+        };
+      })
+      .catch((e) =>
+        console.warn("[fitune:memberships] no pude inyectar el hook de blob:", String(e))
+      );
+
     // Preparar captura del evento download (sirve en DEV local; en Browserbase
     // probablemente no entregue bytes, pero no estorba).
     const downloadPromise = page
@@ -163,8 +231,26 @@ export async function fetchMembershipsCsvFromFitune(): Promise<string> {
       );
     }
 
-    // Dar tiempo a que el export dispare la red / download.
-    await page.waitForTimeout(3_500);
+    // Dar tiempo a que el export arme el blob / dispare la red.
+    await page.waitForTimeout(1_500);
+
+    // ── Capa 0: CSV capturado del blob client-side (el hook de arriba) ───────
+    for (let i = 0; i < 12; i++) {
+      const cap = await page
+        .evaluate(
+          () =>
+            (window as unknown as { __csvCapture?: string | null })
+              .__csvCapture ?? null
+        )
+        .catch(() => null);
+      if (cap && looksLikeMembershipsCsv(cap)) {
+        console.log(
+          `[fitune:memberships] CSV capturado del blob client-side (${cap.length} chars)`
+        );
+        return cap;
+      }
+      await page.waitForTimeout(700);
+    }
 
     // ── Capa 1: response capturada con el CSV ────────────────────────────────
     for (let i = 0; i < 6 && candidateResponses.length === 0; i++) {

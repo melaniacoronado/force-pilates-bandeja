@@ -59,6 +59,7 @@ interface ColumnMap {
   email?: string;
   phone?: string;
   fituneId?: string;
+  creationDate?: string;
 }
 
 /**
@@ -86,6 +87,19 @@ function detectColumns(headers: string[]): ColumnMap {
         n.includes("contactid"))
     ) {
       map.fituneId = h;
+      continue;
+    }
+
+    // Fecha de creación (alta del contacto en FitTune) — distinta de "Fecha de
+    // nacimiento". Solo "creación/alta" matchea; "nacimiento" NO contiene "creacion".
+    if (
+      !map.creationDate &&
+      (n.includes("fechadecreacion") ||
+        n.includes("creacion") ||
+        n.includes("fechadealta") ||
+        n === "alta")
+    ) {
+      map.creationDate = h;
       continue;
     }
 
@@ -152,12 +166,57 @@ function splitFullName(full: string): { nombre: string; apellido: string } {
   return { nombre: parts[0], apellido: parts.slice(1).join(" ") };
 }
 
+/** Meses en español → número (con y sin acentos, abreviados o completos). */
+const SPANISH_MONTHS: Record<string, number> = {
+  enero: 1, ene: 1,
+  febrero: 2, feb: 2,
+  marzo: 3, mar: 3,
+  abril: 4, abr: 4,
+  mayo: 5, may: 5,
+  junio: 6, jun: 6,
+  julio: 7, jul: 7,
+  agosto: 8, ago: 8,
+  septiembre: 9, setiembre: 9, sep: 9, sept: 9,
+  octubre: 10, oct: 10,
+  noviembre: 11, nov: 11,
+  diciembre: 12, dic: 12,
+};
+
+/**
+ * Parsea la "Fecha de creación" del CSV de Metabase ("Junio 9, 2026" cuando
+ * "Keep the data formatted" está activo) → "YYYY-MM-DD". null si no parsea.
+ * Tolera ISO ("2026-06-09") por si el formato viene crudo.
+ */
+function parseCreationDate(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  if (!s) return null;
+  // ISO directo.
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  // "Junio 9, 2026" / "junio 9 2026" / "9 de junio de 2026".
+  const m1 = s.match(/^([A-Za-zÁÉÍÓÚáéíóúñ]+)\s+(\d{1,2}),?\s+(\d{4})$/);
+  const m2 = s.match(/^(\d{1,2})\s+de\s+([A-Za-zÁÉÍÓÚáéíóúñ]+)\s+de\s+(\d{4})$/i);
+  let monthName: string, day: string, year: string;
+  if (m1) {
+    [, monthName, day, year] = m1;
+  } else if (m2) {
+    [, day, monthName, year] = m2;
+  } else {
+    return null;
+  }
+  const mon = SPANISH_MONTHS[stripAccents(monthName).toLowerCase()];
+  if (!mon) return null;
+  return `${year}-${String(mon).padStart(2, "0")}-${day.padStart(2, "0")}`;
+}
+
 interface NormalizedRow {
   nombre: string;
   apellido: string;
   email: string; // lowercased
   telefono: string | null;
   fituneId: string | null;
+  createdAt: string | null; // YYYY-MM-DD, fecha real de alta en FitTune
 }
 
 function normalizeRow(
@@ -206,6 +265,7 @@ function normalizeRow(
     email: stripControl(email),
     telefono: telefonoRaw ? stripControl(telefonoRaw) : null,
     fituneId: fituneIdRaw ? stripControl(fituneIdRaw) : null,
+    createdAt: parseCreationDate(cols.creationDate ? obj[cols.creationDate] : undefined),
   };
 }
 
@@ -218,6 +278,7 @@ interface ExistingClient {
   email: string;
   telefono: string | null;
   fitune_id: string | null;
+  created_at: string | null;
 }
 
 const CHUNK = 200;
@@ -239,7 +300,8 @@ export async function syncClientsFromCsv(
     `headers=[${headers.join(" | ")}] → ` +
       `mapeo: nombre=${cols.firstName ?? cols.fullName ?? "—"}, ` +
       `apellido=${cols.lastName ?? "—"}, email=${cols.email ?? "—"}, ` +
-      `tel=${cols.phone ?? "—"}, fitune_id=${cols.fituneId ?? "—"}`
+      `tel=${cols.phone ?? "—"}, fitune_id=${cols.fituneId ?? "—"}, ` +
+      `creado=${cols.creationDate ?? "—"}`
   );
 
   if (!cols.email) {
@@ -270,7 +332,7 @@ export async function syncClientsFromCsv(
     for (;;) {
       const { data, error } = await supabase
         .from("clients")
-        .select("id, nombre, apellido, email, telefono, fitune_id")
+        .select("id, nombre, apellido, email, telefono, fitune_id, created_at")
         .range(from, from + pageSize - 1);
       if (error) throw new Error(`Error leyendo clients: ${error.message}`);
       if (!data || data.length === 0) break;
@@ -293,6 +355,7 @@ export async function syncClientsFromCsv(
     email: string;
     telefono: string | null;
     fitune_id: string | null;
+    created_at?: string;
   }> = [];
   const toUpdate: Array<{ id: string; patch: Record<string, unknown> }> = [];
   let skipped = 0;
@@ -308,6 +371,9 @@ export async function syncClientsFromCsv(
         email: r.email,
         telefono: r.telefono,
         fitune_id: r.fituneId,
+        // Fecha REAL de alta en FitTune (del CSV). Si no viene, el default now()
+        // del schema aplica. Evita el bug de "Cliente desde mañana" por UTC.
+        ...(r.createdAt ? { created_at: r.createdAt } : {}),
       });
       continue;
     }
@@ -331,6 +397,13 @@ export async function syncClientsFromCsv(
     ) {
       const collision = byEmail.get(r.email);
       if (!collision || collision.id === match.id) patch.email = r.email;
+    }
+    // created_at: alinear a la fecha REAL de alta en FitTune si difiere de lo
+    // guardado. Auto-cura filas viejas con created_at = hora del sync (que por
+    // UTC mostraba "Cliente desde mañana"). Solo toca clientes presentes en el
+    // CSV (en sync "Hoy" = los recientes), no la tabla entera.
+    if (r.createdAt && match.created_at?.slice(0, 10) !== r.createdAt) {
+      patch.created_at = r.createdAt;
     }
 
     if (Object.keys(patch).length > 0) {
