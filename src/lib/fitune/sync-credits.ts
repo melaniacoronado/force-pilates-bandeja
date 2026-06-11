@@ -26,7 +26,7 @@
  */
 
 import type { Page } from "playwright-core";
-import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
+import { getAuthenticatedContext } from "./browser";
 import { assertFituneSessionOnPage } from "./auth";
 import { gotoWithRetry } from "./nav";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -247,110 +247,148 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
 
   const seen = rows.length;
 
-  // 3. Abrir UNA sesión de Browserbase y recorrer clientes hasta el deadline.
-  //    Cada fila = un cliente con su membresía activa (la vista da 1 por cliente).
+  // 3. Abrir UNA sesión de Steel y recorrer clientes EN PARALELO (varias pestañas
+  //    en la MISMA sesión — comparten las cookies/Cloudflare ya resueltos) hasta
+  //    el deadline. Cada fila = un cliente con su membresía activa (la vista da 1
+  //    por cliente). El paralelismo es lo que hace que quepan TODOS en una sola
+  //    corrida de 60s (antes, en serie, ~3-5s/cliente no alcanzaba para ~20).
+  const CONCURRENCY = Math.max(
+    1,
+    Number.parseInt(process.env.FITUNE_CREDITS_CONCURRENCY ?? "4", 10)
+  );
+
   let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
   let updated = 0;
   let unchanged = 0;
   let skipped = 0;
   let visited = 0;
-  let processed = 0;
   const changedNames: string[] = [];
   const nowIso = new Date().toISOString();
   const started = Date.now();
   const skipReasons: Record<string, number> = {};
   const bump = (k: string) => (skipReasons[k] = (skipReasons[k] ?? 0) + 1);
 
+  const limit = Math.min(rows.length, MAX_PER_RUN);
+  let cursor = 0; // siguiente índice a tomar (compartido entre workers)
+  let attempted = 0; // filas que sí empezamos a procesar (para `remaining`)
+  let assertDone = false; // la validación de sesión se hace UNA vez
+  let fatal: unknown = null; // si la sesión expiró, abortamos todo el pool
+
+  /** Procesa un cliente en la pestaña dada. Muta los contadores compartidos. */
+  async function processOne(
+    m: ActiveMembershipRow,
+    page: Page
+  ): Promise<void> {
+    let reading: CreditReading;
+    try {
+      reading = await readClientCredits(page, m.fitune_id);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn(`[sync:credits] no pude leer cliente ${m.fitune_id}: ${msg}`);
+      // No marcamos credits_synced_at → se reintenta en la próxima corrida.
+      skipped++;
+      bump("lecturaFallo");
+      return;
+    }
+
+    // Validar sesión UNA sola vez (el primer lector). Si expiró → abortar pool.
+    if (!assertDone) {
+      assertDone = true;
+      try {
+        await assertFituneSessionOnPage(page);
+      } catch (e) {
+        fatal = e;
+        return;
+      }
+    }
+    visited++;
+
+    const name = `${m.nombre} ${m.apellido}`.trim();
+    console.log(
+      `[sync:credits] ${name} (${m.fitune_id}) → pares=${JSON.stringify(
+        reading.pairs
+      )} agregado=${reading.aggregate ?? "—"}`
+    );
+
+    const total = m.sesiones_totales;
+    if (total == null) {
+      skipped++;
+      bump("ilimitado");
+      return;
+    }
+
+    // Cada cliente tiene UNA membresía activa (la vista), así que pasamos 1.
+    const remainingCredits = resolveRemainingFor(
+      { sesiones_totales: total },
+      reading,
+      1
+    );
+    if (remainingCredits == null) {
+      skipped++;
+      bump("ambiguo");
+      // marcamos credits_synced_at igual (es estructural, reintentar no ayuda)
+      await supabase
+        .from("memberships")
+        .update({ credits_synced_at: nowIso })
+        .eq("id", m.id);
+      return;
+    }
+
+    const newUsadas = clamp(total - remainingCredits, 0, total);
+    const patch: Record<string, unknown> = { credits_synced_at: nowIso };
+    if (newUsadas !== m.sesiones_usadas) patch.sesiones_usadas = newUsadas;
+    const { error: upErr } = await supabase
+      .from("memberships")
+      .update(patch)
+      .eq("id", m.id);
+    if (upErr) {
+      skipped++;
+      bump("updateFallo");
+      return;
+    }
+    if (newUsadas !== m.sesiones_usadas) {
+      const before = total - m.sesiones_usadas;
+      updated++;
+      changedNames.push(
+        `${name} — ${m.paquete} (${before}→${remainingCredits} restantes)`
+      );
+    } else {
+      unchanged++;
+    }
+  }
+
+  /** Un worker jala índices del cursor compartido hasta agotar/deadline/fatal. */
+  async function worker(page: Page): Promise<void> {
+    while (!fatal) {
+      if (Date.now() - started > DEADLINE_MS) return;
+      const i = cursor++;
+      if (i >= limit) return;
+      attempted++;
+      await processOne(rows[i], page);
+    }
+  }
+
   try {
     const ctx = await getAuthenticatedContext();
     browser = ctx.browser;
-    const page = await ctx.context.newPage();
-    let sessionChecked = false;
 
-    for (const m of rows) {
-      if (processed >= MAX_PER_RUN) break;
-      if (Date.now() - started > DEADLINE_MS) break;
-      processed++;
+    const poolSize = Math.min(CONCURRENCY, Math.max(1, limit));
+    const pages = await Promise.all(
+      Array.from({ length: poolSize }, () => ctx.context.newPage())
+    );
+    await Promise.all(pages.map((p) => worker(p)));
 
-      let reading: CreditReading;
-      try {
-        reading = await readClientCredits(page, m.fitune_id);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        console.warn(`[sync:credits] no pude leer cliente ${m.fitune_id}: ${msg}`);
-        // No marcamos credits_synced_at → se reintenta en la próxima corrida.
-        skipped++;
-        bump("lecturaFallo");
-        continue;
-      }
-
-      // Validar sesión solo una vez, sobre la primera página ya navegada.
-      if (!sessionChecked) {
-        await assertFituneSessionOnPage(page);
-        sessionChecked = true;
-      }
-      visited++;
-
-      const name = `${m.nombre} ${m.apellido}`.trim();
-      console.log(
-        `[sync:credits] ${name} (${m.fitune_id}) → pares=${JSON.stringify(
-          reading.pairs
-        )} agregado=${reading.aggregate ?? "—"}`
-      );
-
-      const total = m.sesiones_totales;
-      if (total == null) {
-        // No debería pasar (filtramos sesiones_totales not null), pero por tipos.
-        skipped++;
-        bump("ilimitado");
-        continue;
-      }
-
-      // Cada cliente tiene UNA membresía activa (la vista), así que pasamos 1.
-      const remaining = resolveRemainingFor({ sesiones_totales: total }, reading, 1);
-      if (remaining == null) {
-        skipped++;
-        bump("ambiguo");
-        // marcamos credits_synced_at igual (es estructural, reintentar no ayuda)
-        await supabase
-          .from("memberships")
-          .update({ credits_synced_at: nowIso })
-          .eq("id", m.id);
-        continue;
-      }
-
-      const newUsadas = clamp(total - remaining, 0, total);
-      const patch: Record<string, unknown> = { credits_synced_at: nowIso };
-      if (newUsadas !== m.sesiones_usadas) patch.sesiones_usadas = newUsadas;
-      const { error: upErr } = await supabase
-        .from("memberships")
-        .update(patch)
-        .eq("id", m.id);
-      if (upErr) {
-        skipped++;
-        bump("updateFallo");
-        continue;
-      }
-      if (newUsadas !== m.sesiones_usadas) {
-        const before = total - m.sesiones_usadas;
-        updated++;
-        changedNames.push(`${name} — ${m.paquete} (${before}→${remaining} restantes)`);
-      } else {
-        unchanged++;
-      }
-    }
-  } catch (err) {
-    if (err instanceof FituneSessionExpiredError) throw err;
-    throw err;
+    // Si algún worker detectó sesión expirada, propagamos (push accionable).
+    if (fatal) throw fatal;
   } finally {
     if (browser) {
       await browser.close().catch(() => undefined);
     }
   }
 
-  const remaining = Math.max(0, rows.length - processed);
+  const remaining = Math.max(0, rows.length - attempted);
   const detail =
-    `seen=${seen} clientes con membresía activa · ` +
+    `seen=${seen} clientes con membresía activa · conc=${CONCURRENCY} · ` +
     `visitados=${visited}, updated=${updated}, unchanged=${unchanged}, ` +
     `skipped=${skipped} ${JSON.stringify(skipReasons)} · ` +
     `pendientes(rotan)=${remaining}`;
