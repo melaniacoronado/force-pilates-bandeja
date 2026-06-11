@@ -33,8 +33,13 @@ import { createServiceClient } from "@/lib/supabase/server";
 
 const BASE = "https://admin.fitune.io/admin";
 
-/** Cuántas membresías procesar como máximo por corrida (cap de seguridad). */
-const MAX_PER_RUN = Number.parseInt(process.env.FITUNE_CREDITS_MAX ?? "40", 10);
+/**
+ * Cuántos clientes procesar por corrida. FIJO en 4 (decisión de Mel 2026-06-11):
+ * en SERIE, 4 clientes (~8s c/u ≈ 32s) caben cómodos bajo 60s sin trabarse. El
+ * resto rota por `credits_synced_at` (los más viejos primero) en las siguientes
+ * corridas. Override por env si algún día se quiere más.
+ */
+const MAX_PER_RUN = Number.parseInt(process.env.FITUNE_CREDITS_MAX ?? "4", 10);
 
 /** Deadline SUAVE: los workers dejan de tomar clientes nuevos a los ~46s. */
 const DEADLINE_MS = Number.parseInt(process.env.FITUNE_CREDITS_DEADLINE_MS ?? "46000", 10);
@@ -49,6 +54,7 @@ const HARD_DEADLINE_MS = Number.parseInt(
   process.env.FITUNE_CREDITS_HARD_DEADLINE_MS ?? "48000",
   10
 );
+
 
 export interface CreditsSyncResult {
   seen: number; // membresías activas candidatas (en BD)
@@ -218,7 +224,9 @@ function clamp(n: number, lo: number, hi: number): number {
 
 // ─── Core ───────────────────────────────────────────────────────────────────
 
-export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
+export async function syncCreditsFromFitune(
+  opts: { since?: string } = {}
+): Promise<CreditsSyncResult> {
   const supabase = createServiceClient();
 
   // 1. Set de clientes con MEMBRESÍA ACTIVA — MISMA definición que /clientes:
@@ -251,9 +259,12 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
   }
   const membershipIds = Array.from(activeById.keys());
 
-  // 2. Traer esas membresías con su credits_synced_at (cursor de rotación),
-  //    totales y usadas. Orden: las menos recientemente sincronizadas primero
-  //    (nulls primero) para que el cursor rote entre corridas bajo el límite 60s.
+  // 2. Traer las membresías que NO se hayan sincronizado DESDE el inicio de esta
+  //    RONDA (`since`, lo pasa el botón). Orden: las menos recientes primero
+  //    (nulls primero). Así el auto-encadenado termina cuando ya pasó por todos
+  //    (todos quedan con credits_synced_at >= since), y un re-pico (ronda nueva,
+  //    since = ahora) vuelve a refrescar a TODOS.
+  const cutoffIso = opts.since ?? new Date().toISOString();
   const rows: ActiveMembershipRow[] = [];
   if (membershipIds.length > 0) {
     const { data, error } = await supabase
@@ -263,6 +274,7 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
       )
       .in("id", membershipIds)
       .not("sesiones_totales", "is", null)
+      .or(`credits_synced_at.is.null,credits_synced_at.lt.${cutoffIso}`)
       .order("credits_synced_at", { ascending: true, nullsFirst: true });
     if (error) throw new Error(`Error leyendo membresías activas: ${error.message}`);
     for (const r of (data ?? []) as Array<Record<string, unknown>>) {
@@ -289,12 +301,12 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
   //    el deadline. Cada fila = un cliente con su membresía activa (la vista da 1
   //    por cliente). El paralelismo es lo que hace que quepan TODOS en una sola
   //    corrida de 60s (antes, en serie, ~3-5s/cliente no alcanzaba para ~20).
-  // Default 2: con 4 pestañas concurrentes el browser de Steel se trababa
-  // (confirmado por Mel en el session viewer) — probablemente 4 navs simultáneas
-  // por Cloudflare en la IP datacenter. 2 es el balance estable.
+  // SERIAL por default (1): las navegaciones concurrentes trababan el browser de
+  // Steel (confirmado por Mel en el session viewer). En serie es estable; con
+  // MAX_PER_RUN=4 caben de sobra en 60s. Override por env si se quiere paralelo.
   const CONCURRENCY = Math.max(
     1,
-    Number.parseInt(process.env.FITUNE_CREDITS_CONCURRENCY ?? "2", 10)
+    Number.parseInt(process.env.FITUNE_CREDITS_CONCURRENCY ?? "1", 10)
   );
 
   let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
@@ -461,10 +473,10 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
 
   const remaining = Math.max(0, rows.length - attempted);
   const detail =
-    `seen=${seen} clientes con membresía activa · conc=${CONCURRENCY} · ` +
+    `stale=${seen} (por refrescar) · conc=${CONCURRENCY} · ` +
     `visitados=${visited}, updated=${updated}, unchanged=${unchanged}, ` +
     `skipped=${skipped} ${JSON.stringify(skipReasons)} · ` +
-    `pendientes(rotan)=${remaining}`;
+    `pendientes=${remaining}`;
 
   return {
     seen,

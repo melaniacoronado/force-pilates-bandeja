@@ -26,12 +26,13 @@ export interface CreditsSyncRunSummary {
   remaining: number; // membresías que rotan a la próxima corrida
   seen: number;
   newNames: string[]; // "Cliente — Paquete (Y→Z restantes)" de las que cambiaron
+  roundSince?: string; // marca de ronda (server time) para el auto-encadenado
   error?: string;
 }
 
 export async function runCreditsSync(
   trigger: SyncTrigger,
-  opts: { notify?: boolean } = {}
+  opts: { notify?: boolean; since?: string } = {}
 ): Promise<CreditsSyncRunSummary> {
   const notify = opts.notify ?? true;
   const supabase = createServiceClient();
@@ -61,7 +62,7 @@ export async function runCreditsSync(
 
   try {
     console.log(`[sync:credits] (${trigger}) consultando créditos en FitTune...`);
-    const res = await syncCreditsFromFitune();
+    const res = await syncCreditsFromFitune({ since: opts.since });
     console.log(
       `[sync:credits] OK · visitados=${res.visited} · ${res.updated} actualizadas, ` +
         `${res.unchanged} al día, ${res.skipped} omitidas, ${res.remaining} pendientes`

@@ -20,6 +20,7 @@ import {
   syncMembershipsStep,
   syncReservationsStep,
   syncCreditsStep,
+  syncCreditsContinue,
 } from "@/app/clientes/sync-actions";
 import type { SyncRunSummary } from "@/lib/fitune/run-clients-sync";
 import type { MembershipsSyncRunSummary } from "@/lib/fitune/run-memberships-sync";
@@ -118,13 +119,42 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       }
       toast.loading("Actualizando créditos…", { id: toastId });
       const cr: CreditsSyncRunSummary = await syncCreditsStep(c, m, r);
+      // `since` de la ronda lo genera el servidor (lo regresa el paso 4); todas
+      // las continuaciones lo reusan, así se refresca a TODOS y el bucle termina
+      // cuando ya pasó por todos. Un re-pico = ronda nueva = refresca de nuevo.
+      const roundSince = cr.roundSince ?? new Date().toISOString();
+
+      // Auto-encadenado: el sync de créditos hace 4 clientes por llamada (serial,
+      // para no trabarse). Re-disparamos hasta que pasó por todos (remaining=0)
+      // — cada llamada es su propia función de Vercel (60s). Tope de seguridad.
+      let crTotal = { ok: cr.ok, updated: cr.updated, newNames: [...cr.newNames] };
+      let last = cr;
+      let guard = 0;
+      while (last.ok && last.remaining > 0 && guard < 12) {
+        guard++;
+        toast.loading(`Actualizando créditos… faltan ${last.remaining}`, { id: toastId });
+        last = await syncCreditsContinue(roundSince);
+        crTotal = {
+          ok: crTotal.ok && last.ok,
+          updated: crTotal.updated + last.updated,
+          newNames: [...crTotal.newNames, ...last.newNames].slice(0, 60),
+        };
+      }
+      // Resumen agregado de créditos para el panel/toasts.
+      const crAgg: CreditsSyncRunSummary = {
+        ...cr,
+        ok: crTotal.ok,
+        updated: crTotal.updated,
+        newNames: crTotal.newNames,
+        remaining: last.remaining,
+      };
 
       const newResult: SyncResult = {
         at: Date.now(),
         clientes: c,
         membresias: m,
         reservas: r,
-        creditos: cr,
+        creditos: crAgg,
       };
       setResult(newResult);
       persistResult(newResult);
@@ -132,12 +162,12 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       const cOk = c?.ok ?? false;
       const mOk = m?.ok ?? false;
       const rOk = r?.ok ?? false;
-      const anyOk = cOk || mOk || rOk || cr.ok;
+      const anyOk = cOk || mOk || rOk || crAgg.ok;
       if (anyOk) {
         const cChanged = (c?.inserted || 0) + (c?.updated || 0);
         const mChanged = (m?.inserted || 0) + (m?.updated || 0);
         const rChanged = (r?.inserted || 0) + (r?.updated || 0);
-        const crChanged = cr.updated || 0;
+        const crChanged = crAgg.updated || 0;
         let msg: string;
         if (cChanged === 0 && mChanged === 0 && rChanged === 0 && crChanged === 0) {
           msg = "Al día · sin cambios nuevos";
@@ -153,7 +183,7 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         if (!cOk) failed.push("clientes");
         if (!mOk) failed.push("membresías");
         if (!rOk) failed.push("reservas");
-        if (!cr.ok) failed.push("créditos");
+        if (!crAgg.ok) failed.push("créditos");
         if (failed.length) {
           toast.warning(`${msg} · ojo: falló ${failed.join(" y ")}`, { id: toastId, duration: 9000 });
         } else {
@@ -161,7 +191,7 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         }
         setLocal({ status: "success", at: Date.now() });
       } else {
-        toast.error(c?.error ?? m?.error ?? r?.error ?? cr.error ?? "No se pudo sincronizar", {
+        toast.error(c?.error ?? m?.error ?? r?.error ?? crAgg.error ?? "No se pudo sincronizar", {
           id: toastId,
           duration: 9000,
         });

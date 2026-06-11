@@ -70,11 +70,29 @@ export async function syncCreditsStep(
   memberships: MembershipsSyncRunSummary | null,
   reservations: ReservationsSyncRunSummary | null
 ): Promise<CreditsSyncRunSummary> {
-  const credits = await runCreditsSync("manual", { notify: false });
+  // `since` se genera en el SERVIDOR (no en el navegador) para que coincida con
+  // el reloj de `credits_synced_at` — evita que un desfase de relojes deje el
+  // auto-encadenado en bucle. Se devuelve para que las continuaciones lo reusen.
+  const since = new Date().toISOString();
+  const credits = await runCreditsSync("manual", { notify: false, since });
   if (credits.ok) revalidatePath("/clientes");
   await sendCombinedPush(clients, memberships, reservations, credits).catch(
     () => undefined
   );
+  return { ...credits, roundSince: since };
+}
+
+/**
+ * Continuación del sync de créditos: el botón la re-dispara en bucle (cada una
+ * es su propia invocación de Vercel, 60s) hasta que ya pasó por todos los de
+ * ESTA ronda (remaining=0). `since` = inicio de la ronda (mismo para todas las
+ * llamadas del mismo pico). Sin push (la combinada ya se mandó en el paso 4).
+ */
+export async function syncCreditsContinue(
+  since: string
+): Promise<CreditsSyncRunSummary> {
+  const credits = await runCreditsSync("manual", { notify: false, since });
+  if (credits.ok) revalidatePath("/clientes");
   return credits;
 }
 
