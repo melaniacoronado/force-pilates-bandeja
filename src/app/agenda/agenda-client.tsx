@@ -13,6 +13,7 @@ import { CalendarDays, Check, ChevronDown, Users2 } from "lucide-react";
 import { SyncButton, type LastSyncInfo } from "@/components/clientes/sync-button";
 import type { AgendaDay, AgendaSlot } from "@/lib/types";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { originLabel } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
 
 export function AgendaClient({
@@ -240,9 +241,9 @@ function SlotRow({ slot, fecha }: { slot: AgendaSlot; fecha: string }) {
               >
                 {p.nombre}
               </span>
-              {p.origen && (
+              {originLabel(p.origen) && (
                 <span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                  {p.origen}
+                  {originLabel(p.origen)}
                 </span>
               )}
             </li>

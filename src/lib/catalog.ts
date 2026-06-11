@@ -371,3 +371,27 @@ export function getCapacity(isoDate: string, hora: string): number {
   if (typeof day === "number") return day;
   return DEFAULT_CAPACITY;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ORIGEN (de dónde viene una reserva / un cliente) — etiqueta normalizada
+// ─────────────────────────────────────────────────────────────────────────────
+/**
+ * Normaliza el "Origen de reserva" de FitTune a la etiqueta que mostramos:
+ *   Wellhub | TotalPass | FitTune.
+ * Las reservas hechas por la webapp/app de FitTune o por el estudio (Admin) se
+ * muestran como "FitTune". Devuelve null si no hay origen reconocible.
+ */
+export function originLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const n = raw
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim();
+  if (!n || n === "-" || n === "n/a") return null;
+  if (n.includes("wellhub") || n.includes("gympass")) return "Wellhub";
+  if (n.includes("totalpass") || n.includes("total pass") || n.includes("totalp"))
+    return "TotalPass";
+  // webapp/app, web, app, admin, fitune, kiosk → la marca del estudio.
+  return "FitTune";
+}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ChevronRight, Infinity as InfinityIcon, AlertTriangle } from "lucide-react";
 import type { ClienteListItem } from "@/lib/types";
+import { OrigenBadge } from "@/components/origen-badge";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -152,6 +153,9 @@ export function ClienteCard({ cliente }: Props) {
               )}
             </>
           )}
+
+          {/* Origen: de dónde viene el cliente (FitTune / Wellhub / TotalPass) */}
+          <OrigenBadge origen={cliente.origen} />
         </div>
 
         {/* Barra de progreso (solo paquetes con tope) */}

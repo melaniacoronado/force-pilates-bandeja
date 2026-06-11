@@ -20,6 +20,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { OrigenBadge } from "@/components/origen-badge";
 import type { MembershipRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +31,7 @@ interface ClienteBase {
   email: string;
   fitune_id: string | null;
   created_at: string;
+  origen: string | null;
 }
 
 interface ReservaRow {
@@ -238,6 +240,11 @@ export function ClienteDetalleView({ cliente, memberships, proximasReservas }: P
               <p className="text-[13px] text-muted-foreground mt-0.5">
                 Cliente desde {formatDate(cliente.created_at.slice(0, 10))}
               </p>
+              {cliente.origen && (
+                <div className="mt-1.5">
+                  <OrigenBadge origen={cliente.origen} />
+                </div>
+              )}
             </div>
           </div>
 

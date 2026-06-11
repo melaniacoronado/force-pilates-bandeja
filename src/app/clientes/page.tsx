@@ -1,5 +1,6 @@
 import { unstable_noStore as noStore } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
+import { originLabel } from "@/lib/catalog";
 import { ClientesClient } from "./clientes-client";
 import type { ClienteListItem } from "@/lib/types";
 
@@ -20,7 +21,7 @@ export default async function ClientesPage() {
   const { data, error } = await supabase
     .from("clients_with_active_package")
     .select(
-      "id, nombre, apellido, email, fitune_id, membership_id, paquete_activo, sesiones_restantes, paquete_vence, created_at"
+      "id, nombre, apellido, email, fitune_id, membership_id, paquete_activo, sesiones_restantes, paquete_vence, created_at, origen"
     )
     .order("nombre", { ascending: true });
 
@@ -34,7 +35,13 @@ export default async function ClientesPage() {
     );
   }
 
-  const clientes = (data ?? []) as ClienteListItem[];
+  // El origen ("Fuente principal": FitTune/Wellhub/TotalPass) viene en la columna
+  // `clients.origen`, poblada por el sync de clientes desde el CSV de contactos
+  // (y por el backfill inicial). Lo normalizamos por si llega crudo.
+  const clientes = (data ?? []).map((c) => ({
+    ...(c as ClienteListItem),
+    origen: originLabel((c as ClienteListItem).origen),
+  })) as ClienteListItem[];
 
   // Última corrida de sync para mostrar "sincronizado hace X" en la UI.
   const { data: lastRun } = await supabase

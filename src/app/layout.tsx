@@ -77,11 +77,14 @@ export default function RootLayout({
         {children}
         <BottomNav />
         <Toaster
-          position="top-center"
+          position="bottom-center"
           richColors
           closeButton
-          expand
           duration={6000}
+          // Sube el toast por encima de la barra de navegación fija (respeta el
+          // safe-area del iPhone) para que no quede tapado.
+          offset={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 84px)" }}
+          mobileOffset={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 84px)" }}
           toastOptions={{ style: { fontSize: "14px" } }}
         />
       </body>

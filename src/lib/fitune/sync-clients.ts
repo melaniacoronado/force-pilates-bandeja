@@ -14,6 +14,7 @@
 
 import { createServiceClient } from "@/lib/supabase/server";
 import { parseCsvObjects } from "@/lib/csv";
+import { originLabel } from "@/lib/catalog";
 
 export interface ClientsSyncResult {
   seen: number; // filas de datos en el CSV
@@ -61,6 +62,7 @@ interface ColumnMap {
   phone?: string;
   fituneId?: string;
   creationDate?: string;
+  origen?: string; // "Fuente principal" (FitTune/Wellhub/TotalPass)
 }
 
 /**
@@ -101,6 +103,15 @@ function detectColumns(headers: string[]): ColumnMap {
         n === "alta")
     ) {
       map.creationDate = h;
+      continue;
+    }
+
+    // Fuente principal (de dónde viene: FitTune/Wellhub/TotalPass).
+    if (
+      !map.origen &&
+      (n === "fuenteprincipal" || n.includes("fuente") || n === "origen")
+    ) {
+      map.origen = h;
       continue;
     }
 
@@ -218,6 +229,7 @@ interface NormalizedRow {
   telefono: string | null;
   fituneId: string | null;
   createdAt: string | null; // YYYY-MM-DD, fecha real de alta en FitTune
+  origen: string | null; // FitTune/Wellhub/TotalPass (normalizado)
 }
 
 function normalizeRow(
@@ -267,6 +279,7 @@ function normalizeRow(
     telefono: telefonoRaw ? stripControl(telefonoRaw) : null,
     fituneId: fituneIdRaw ? stripControl(fituneIdRaw) : null,
     createdAt: parseCreationDate(cols.creationDate ? obj[cols.creationDate] : undefined),
+    origen: originLabel(cols.origen ? obj[cols.origen] : undefined),
   };
 }
 
@@ -280,6 +293,7 @@ interface ExistingClient {
   telefono: string | null;
   fitune_id: string | null;
   created_at: string | null;
+  origen: string | null;
 }
 
 const CHUNK = 200;
@@ -333,7 +347,7 @@ export async function syncClientsFromCsv(
     for (;;) {
       const { data, error } = await supabase
         .from("clients")
-        .select("id, nombre, apellido, email, telefono, fitune_id, created_at")
+        .select("id, nombre, apellido, email, telefono, fitune_id, created_at, origen")
         .range(from, from + pageSize - 1);
       if (error) throw new Error(`Error leyendo clients: ${error.message}`);
       if (!data || data.length === 0) break;
@@ -357,6 +371,7 @@ export async function syncClientsFromCsv(
     telefono: string | null;
     fitune_id: string | null;
     created_at?: string;
+    origen?: string | null;
   }> = [];
   const toUpdate: Array<{ id: string; patch: Record<string, unknown> }> = [];
   let skipped = 0;
@@ -375,6 +390,7 @@ export async function syncClientsFromCsv(
         // Fecha REAL de alta en FitTune (del CSV). Si no viene, el default now()
         // del schema aplica. Evita el bug de "Cliente desde mañana" por UTC.
         ...(r.createdAt ? { created_at: r.createdAt } : {}),
+        ...(r.origen ? { origen: r.origen } : {}),
       });
       continue;
     }
@@ -405,6 +421,10 @@ export async function syncClientsFromCsv(
     // CSV (en sync "Hoy" = los recientes), no la tabla entera.
     if (r.createdAt && match.created_at?.slice(0, 10) !== r.createdAt) {
       patch.created_at = r.createdAt;
+    }
+    // Origen ("Fuente principal"): setear/actualizar si viene y cambió.
+    if (r.origen && r.origen !== match.origen) {
+      patch.origen = r.origen;
     }
 
     if (Object.keys(patch).length > 0) {
