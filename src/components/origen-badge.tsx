@@ -2,8 +2,8 @@
 
 /**
  * Chip de "de dónde viene" un cliente/reserva: FitTune / Wellhub / TotalPass.
- * Wellhub y TotalPass usan su logo real (public/wellhub.png, public/totalpass.png).
- * FitTune (canal propio del estudio) usa un monograma azul.
+ * Usa un monograma con el color de cada marca (más limpio que los logos):
+ *   FitTune → azul "F", Wellhub → magenta "W", TotalPass → "TP" verde sobre negro.
  * Reusable en la lista de clientes, el detalle y la agenda.
  */
 
@@ -11,7 +11,6 @@ import { originLabel } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
 
 interface Brand {
-  logo?: string; // ruta en /public
   bg: string;
   fg: string;
   mark: string;
@@ -19,8 +18,8 @@ interface Brand {
 
 const BRANDS: Record<string, Brand> = {
   FitTune: { bg: "#2563EB", fg: "#FFFFFF", mark: "F" },
-  Wellhub: { logo: "/wellhub.png", bg: "#E5285E", fg: "#FFFFFF", mark: "W" },
-  TotalPass: { logo: "/totalpass.png", bg: "#0B0B0C", fg: "#22E08A", mark: "TP" },
+  Wellhub: { bg: "#E5285E", fg: "#FFFFFF", mark: "W" },
+  TotalPass: { bg: "#0B0B0C", fg: "#22E08A", mark: "TP" },
 };
 
 export function OrigenBadge({
@@ -46,23 +45,13 @@ export function OrigenBadge({
         className
       )}
     >
-      {b.logo ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={b.logo}
-          alt=""
-          aria-hidden="true"
-          className="h-[15px] w-[15px] shrink-0 rounded-[4px] object-cover"
-        />
-      ) : (
-        <span
-          style={{ backgroundColor: b.bg, color: b.fg }}
-          className="inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-[4px] px-1 text-[8.5px] font-bold leading-none tracking-tight"
-          aria-hidden="true"
-        >
-          {b.mark}
-        </span>
-      )}
+      <span
+        style={{ backgroundColor: b.bg, color: b.fg }}
+        className="inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-[4px] px-1 text-[8.5px] font-bold leading-none tracking-tight"
+        aria-hidden="true"
+      >
+        {b.mark}
+      </span>
       {label}
     </span>
   );
