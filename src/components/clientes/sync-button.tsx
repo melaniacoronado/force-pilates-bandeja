@@ -11,7 +11,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { RefreshCw, X, Check, AlertTriangle, Users, CreditCard, CalendarDays } from "lucide-react";
+import { RefreshCw, X, Check, AlertTriangle, Users, CreditCard, CalendarDays, Coins } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { es } from "date-fns/locale";
@@ -19,10 +19,12 @@ import {
   syncClientsStep,
   syncMembershipsStep,
   syncReservationsStep,
+  syncCreditsStep,
 } from "@/app/clientes/sync-actions";
 import type { SyncRunSummary } from "@/lib/fitune/run-clients-sync";
 import type { MembershipsSyncRunSummary } from "@/lib/fitune/run-memberships-sync";
 import type { ReservationsSyncRunSummary } from "@/lib/fitune/run-reservations-sync";
+import type { CreditsSyncRunSummary } from "@/lib/fitune/run-credits-sync";
 import { cn } from "@/lib/utils";
 
 export interface LastSyncInfo {
@@ -45,6 +47,7 @@ interface SyncResult {
   clientes: PartSummary | null;
   membresias: PartSummary | null;
   reservas: PartSummary | null;
+  creditos: PartSummary | null;
 }
 
 export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
@@ -77,36 +80,48 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         m = null;
       }
       toast.loading("Sincronizando reservas…", { id: toastId });
-      const r: ReservationsSyncRunSummary = await syncReservationsStep(c, m);
+      let r: ReservationsSyncRunSummary | null = null;
+      try {
+        r = await syncReservationsStep();
+      } catch {
+        r = null;
+      }
+      toast.loading("Actualizando créditos…", { id: toastId });
+      const cr: CreditsSyncRunSummary = await syncCreditsStep(c, m, r);
 
       setResult({
         at: Date.now(),
         clientes: c,
         membresias: m,
         reservas: r,
+        creditos: cr,
       });
 
       const cOk = c?.ok ?? false;
       const mOk = m?.ok ?? false;
-      const anyOk = cOk || mOk || r.ok;
+      const rOk = r?.ok ?? false;
+      const anyOk = cOk || mOk || rOk || cr.ok;
       if (anyOk) {
         const cChanged = (c?.inserted || 0) + (c?.updated || 0);
         const mChanged = (m?.inserted || 0) + (m?.updated || 0);
-        const rChanged = (r.inserted || 0) + (r.updated || 0);
+        const rChanged = (r?.inserted || 0) + (r?.updated || 0);
+        const crChanged = cr.updated || 0;
         let msg: string;
-        if (cChanged === 0 && mChanged === 0 && rChanged === 0) {
+        if (cChanged === 0 && mChanged === 0 && rChanged === 0 && crChanged === 0) {
           msg = "Al día · sin cambios nuevos";
         } else {
           const parts: string[] = [];
           if (cChanged) parts.push(`${c?.inserted ?? 0} clientes`);
           if (mChanged) parts.push(`${m?.inserted ?? 0} membresías`);
-          if (rChanged) parts.push(`${r.inserted} reservas`);
+          if (rChanged) parts.push(`${r?.inserted ?? 0} reservas`);
+          if (crChanged) parts.push(`${crChanged} créditos`);
           msg = `Listo · ${parts.join(" · ") || "actualizado"}`;
         }
         const failed: string[] = [];
         if (!cOk) failed.push("clientes");
         if (!mOk) failed.push("membresías");
-        if (!r.ok) failed.push("reservas");
+        if (!rOk) failed.push("reservas");
+        if (!cr.ok) failed.push("créditos");
         if (failed.length) {
           toast.warning(`${msg} · ojo: falló ${failed.join(" y ")}`, { id: toastId, duration: 9000 });
         } else {
@@ -114,7 +129,7 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         }
         setLocal({ status: "success", at: Date.now() });
       } else {
-        toast.error(c?.error ?? m?.error ?? r.error ?? "No se pudo sincronizar", {
+        toast.error(c?.error ?? m?.error ?? r?.error ?? cr.error ?? "No se pudo sincronizar", {
           id: toastId,
           duration: 9000,
         });
@@ -212,6 +227,7 @@ function SyncResultPanel({ result, onClose }: { result: SyncResult; onClose: () 
     { key: "c", label: "Clientes", icon: Users, data: toPart(result.clientes) },
     { key: "m", label: "Membresías", icon: CreditCard, data: toPart(result.membresias) },
     { key: "r", label: "Reservas", icon: CalendarDays, data: toPart(result.reservas) },
+    { key: "cr", label: "Créditos", icon: Coins, data: toPart(result.creditos) },
   ];
   const anyFail = parts.some((p) => p.data && !p.data.ok);
   const totalNew = parts.reduce((a, p) => a + (p.data?.inserted ?? 0), 0);

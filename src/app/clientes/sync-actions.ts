@@ -10,11 +10,12 @@
  *   presupuesto y Vercel mata la función. Solución: el botón los dispara como
  *   requests SEPARADOS → cada uno corre en su propia función con sus 60s.
  *
- *   Orden: clientes → membresías → reservas. El match de membresías/reservas usa
- *   nombre/correo, así que conviene que el cliente ya exista localmente primero.
+ *   Orden: clientes → membresías → reservas → créditos. El match de
+ *   membresías/reservas usa nombre/correo (conviene que el cliente ya exista),
+ *   y el de créditos necesita las membresías activas ya cargadas.
  *
- * Notificación: para mandar UNA sola push (no una por parte), los tres pasos
- * corren con notify=false y el ÚLTIMO (reservas) manda la push combinada.
+ * Notificación: para mandar UNA sola push (no una por parte), los cuatro pasos
+ * corren con notify=false y el ÚLTIMO (créditos) manda la push combinada.
  */
 
 import { revalidatePath } from "next/cache";
@@ -27,6 +28,10 @@ import {
   runReservationsSync,
   type ReservationsSyncRunSummary,
 } from "@/lib/fitune/run-reservations-sync";
+import {
+  runCreditsSync,
+  type CreditsSyncRunSummary,
+} from "@/lib/fitune/run-credits-sync";
 import { sendPushToAdmins, sendPushToFatima } from "@/lib/push";
 
 /** Paso 1: solo clientes. notify=false (la push combinada va en el paso 3). */
@@ -47,43 +52,64 @@ export async function syncMembershipsStep(): Promise<MembershipsSyncRunSummary> 
 }
 
 /**
- * Paso 3: solo reservas. Recibe los resúmenes de los pasos previos para mandar
- * UNA push combinada al final. Cualquiera puede ser null si su paso falló del
- * lado del cliente (timeout de red, etc.).
+ * Paso 3: solo reservas. notify=false (la push combinada va en el paso 4).
  */
-export async function syncReservationsStep(
-  clients: SyncRunSummary | null,
-  memberships: MembershipsSyncRunSummary | null
-): Promise<ReservationsSyncRunSummary> {
+export async function syncReservationsStep(): Promise<ReservationsSyncRunSummary> {
   const reservations = await runReservationsSync("manual", { notify: false });
   if (reservations.ok) revalidatePath("/agenda");
-  await sendCombinedPush(clients, memberships, reservations).catch(() => undefined);
   return reservations;
+}
+
+/**
+ * Paso 4: créditos restantes (reconcilia sesiones_usadas contra FitTune). Recibe
+ * los resúmenes de los pasos previos para mandar UNA push combinada al final.
+ * Cualquiera puede ser null si su paso falló del lado del cliente (red, etc.).
+ */
+export async function syncCreditsStep(
+  clients: SyncRunSummary | null,
+  memberships: MembershipsSyncRunSummary | null,
+  reservations: ReservationsSyncRunSummary | null
+): Promise<CreditsSyncRunSummary> {
+  const credits = await runCreditsSync("manual", { notify: false });
+  if (credits.ok) revalidatePath("/clientes");
+  await sendCombinedPush(clients, memberships, reservations, credits).catch(
+    () => undefined
+  );
+  return credits;
 }
 
 async function sendCombinedPush(
   c: SyncRunSummary | null,
   m: MembershipsSyncRunSummary | null,
-  r: ReservationsSyncRunSummary | null
+  r: ReservationsSyncRunSummary | null,
+  cr: CreditsSyncRunSummary | null
 ): Promise<void> {
   const cChanged = c ? (c.inserted || 0) + (c.updated || 0) : 0;
   const mChanged = m ? (m.inserted || 0) + (m.updated || 0) : 0;
   const rChanged = r ? (r.inserted || 0) + (r.updated || 0) : 0;
+  const crChanged = cr ? cr.updated || 0 : 0;
 
   const failed: string[] = [];
   if (!c || !c.ok) failed.push("clientes");
   if (!m || !m.ok) failed.push("membresías");
   if (!r || !r.ok) failed.push("reservas");
+  if (!cr || !cr.ok) failed.push("créditos");
 
-  if (failed.length === 3) {
+  if (failed.length === 4) {
     await sendPushToAdmins({
       title: "⚠️ Sync con problemas",
-      body: "Falló: clientes, membresías y reservas. Revisa la app.",
+      body: "Falló todo el sync. Revisa la app.",
     });
     return;
   }
 
-  if (cChanged === 0 && mChanged === 0 && rChanged === 0 && failed.length === 0) {
+  if (
+    cChanged === 0 &&
+    mChanged === 0 &&
+    rChanged === 0 &&
+    crChanged === 0 &&
+    failed.length === 0
+  ) {
     await sendPushToAdmins({
       title: "✅ Sincronizado",
       body: "Sin cambios nuevos — ya estás al día.",
@@ -95,7 +121,8 @@ async function sendCombinedPush(
   if (cChanged) parts.push(`${c!.inserted} clientes`);
   if (mChanged) parts.push(`${m!.inserted} membresías`);
   if (rChanged) parts.push(`${r!.inserted} reservas`);
-  let body = parts.length ? `Nuevas: ${parts.join(" · ")}` : "Datos actualizados";
+  if (crChanged) parts.push(`${crChanged} créditos`);
+  let body = parts.length ? `Cambios: ${parts.join(" · ")}` : "Datos actualizados";
   if (failed.length) body += ` · ojo: falló ${failed.join(" y ")}`;
 
   await sendPushToFatima({
