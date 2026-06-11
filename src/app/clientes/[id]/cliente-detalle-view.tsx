@@ -88,11 +88,21 @@ function formatPrecio(n: number | null | undefined): string {
   }).format(n);
 }
 
+/**
+ * Una membresía está "activa" mientras NO haya vencido (fecha_fin >= hoy),
+ * AUNQUE ya se hayan consumido todos sus créditos. Pedido de Mel (2026-06-11):
+ * un paquete consumido pero vigente debe seguir mostrándose como activo con 0
+ * créditos, no caer a "Sin paquete activo". (Coincide con la vista
+ * clients_with_active_package del 20260611_active_includes_consumed.sql.)
+ */
 function membresiaEstaActiva(m: MembershipRow): boolean {
   const dias = daysUntil(m.fecha_fin);
-  if (dias === null || dias < 0) return false;
-  if (m.paquete === "Ilimitado") return true;
-  if (m.sesiones_totales === null) return true;
+  return dias !== null && dias >= 0;
+}
+
+/** ¿Le quedan créditos (o es Ilimitado)? Para preferir un paquete fresco. */
+function tieneCreditos(m: MembershipRow): boolean {
+  if (m.paquete === "Ilimitado" || m.sesiones_totales === null) return true;
   return m.sesiones_usadas < m.sesiones_totales;
 }
 
@@ -176,10 +186,18 @@ export function ClienteDetalleView({ cliente, memberships, proximasReservas }: P
   ).toUpperCase();
 
   // La membresía activa: primer match de la lista (ya viene ordenada desc).
-  const activa = useMemo(
-    () => memberships.find(membresiaEstaActiva) ?? null,
-    [memberships]
-  );
+  const activa = useMemo(() => {
+    const vigentes = memberships.filter(membresiaEstaActiva);
+    if (vigentes.length === 0) return null;
+    // Preferir las que aún tienen créditos; entre empates, fecha_fin más lejana.
+    const ordenadas = [...vigentes].sort((a, b) => {
+      const aHas = tieneCreditos(a);
+      const bHas = tieneCreditos(b);
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      return a.fecha_fin < b.fecha_fin ? 1 : a.fecha_fin > b.fecha_fin ? -1 : 0;
+    });
+    return ordenadas[0];
+  }, [memberships]);
 
   const historial = useMemo(
     () => memberships.filter((m) => m.id !== activa?.id),
