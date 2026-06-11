@@ -16,7 +16,7 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/server";
-import { parseCsvObjects } from "@/lib/csv";
+import { parseCsvObjects, parseCsvHeaders } from "@/lib/csv";
 import { inferClassByWeekday } from "@/lib/catalog";
 
 export interface ReservationsSyncResult {
@@ -220,7 +220,7 @@ export async function syncReservationsFromCsv(
   const supabase = createServiceClient();
 
   const objects = parseCsvObjects(csvText);
-  const headers = objects.length ? Object.keys(objects[0]) : [];
+  const headers = objects.length ? Object.keys(objects[0]) : parseCsvHeaders(csvText);
   const cols = detectColumns(headers);
 
   const detail = stripControl(

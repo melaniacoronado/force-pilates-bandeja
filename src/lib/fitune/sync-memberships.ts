@@ -22,7 +22,7 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/server";
-import { parseCsvObjects } from "@/lib/csv";
+import { parseCsvObjects, parseCsvHeaders } from "@/lib/csv";
 import {
   PACKAGE_PRICES,
   normalizePackageName,
@@ -224,7 +224,7 @@ export async function syncMembershipsFromCsv(
 
   const objects = parseCsvObjects(csvText);
   const seen = objects.length;
-  const headers = seen ? Object.keys(objects[0]) : [];
+  const headers = seen ? Object.keys(objects[0]) : parseCsvHeaders(csvText);
   const cols = detectColumns(headers);
 
   // Contadores de skip por razón, para el detail (diagnóstico accionable).

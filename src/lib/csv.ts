@@ -72,6 +72,17 @@ export function parseCsvRows(input: string): string[][] {
  * Headers se trimmean; valores se devuelven tal cual (sin trim) para no perder
  * espacios significativos — el caller decide.
  */
+/**
+ * Devuelve solo los headers (primera fila, trimmeados) del CSV. Útil cuando el
+ * reporte trae 0 filas de datos: `parseCsvObjects` devuelve [] y no se podrían
+ * derivar los headers de los objetos, pero el encabezado SÍ existe. Permite
+ * distinguir "CSV con 0 filas" (válido, no-op) de "CSV vacío/corrupto" (error).
+ */
+export function parseCsvHeaders(input: string): string[] {
+  const rows = parseCsvRows(input);
+  return rows.length ? rows[0].map((h) => h.trim()) : [];
+}
+
 export function parseCsvObjects(input: string): Record<string, string>[] {
   const rows = parseCsvRows(input);
   if (rows.length === 0) return [];
