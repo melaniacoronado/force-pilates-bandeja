@@ -305,7 +305,7 @@ export function ClienteDetalleView({ cliente, memberships, proximasReservas }: P
           </SectionLabel>
           {proximasReservas.length === 0 ? (
             <p className="text-muted-foreground text-[13px] px-1">
-              No tiene reservas próximas registradas en la bandeja.
+              No tiene reservas próximas.
             </p>
           ) : (
             <div className="flex flex-col gap-2">
