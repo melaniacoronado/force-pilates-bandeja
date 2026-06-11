@@ -104,30 +104,50 @@ async function readClientCredits(
     attempts: 2,
     timeoutMs: 18_000,
   });
-  // Margen extra para que el SPA (Vue) hidrate y monte la card de membresías.
-  await page.waitForTimeout(1_000);
-
   // Abrir el tab "Membresías" para forzar la carga del detalle del ciclo.
   // OJO: el sidebar también tiene un item "Membresías" → hay que clickear el
   // TAB, no el menú. Lo acotamos a un elemento cercano a las otras pestañas
   // ("Facturas"/"Detalles") y, si no, lo dejamos pasar (la card de contacto ya
   // suele traer el agregado de créditos sin abrir el tab).
   try {
+    // Excluimos <a> (los del sidebar suelen ser links que navegan fuera).
     const tab = page
-      .locator(
-        'div[role="tab"], button, a, li, span, p'
-      )
+      .locator('div[role="tab"], button, li, span, p')
       .filter({ hasText: /^\s*Membresías\s*$/ });
     const count = await tab.count();
-    // Preferimos el que NO esté en el sidebar: el último suele ser el tab del
-    // panel de contacto (el sidebar se renderiza antes en el DOM).
     if (count > 0) {
       await tab.last().click({ timeout: 4_000 });
-      await page.waitForTimeout(1_200);
     }
   } catch {
     // best-effort: seguimos con lo que haya en la card de contacto.
   }
+
+  // Guard: si el click nos sacó del perfil del cliente (clickeó el "Membresías"
+  // del sidebar, que navega a la lista global), regresamos al perfil.
+  if (!page.url().includes(`/clients/${fituneId}`)) {
+    await gotoWithRetry(page, url, `/clients/${fituneId}`, {
+      label: "sync:credits",
+      attempts: 1,
+      timeoutMs: 18_000,
+    });
+  }
+
+  // Esperar a que aparezca el dato de créditos antes de leer (evita lecturas
+  // vacías por leer demasiado pronto). Resuelve con el par del ciclo ("X de Y
+  // restantes") O con el agregado de la card ("· N créditos") — lo que llegue
+  // primero. Si nada aparece en 5s, leemos lo que haya y, si vacío, se reintenta.
+  await page
+    .waitForFunction(
+      () => {
+        const t = document.body.innerText || "";
+        return (
+          /\d+\s+de\s+\d+\s+cr[ée]ditos?\s+restantes?/i.test(t) ||
+          /[·\-–]\s*\d+\s+cr[ée]ditos/i.test(t)
+        );
+      },
+      { timeout: 5_000 }
+    )
+    .catch(() => {});
 
   const reading = await page.evaluate(() => {
     const text = (document.body.innerText || "").replace(/ /g, " ");
@@ -338,6 +358,15 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
       return;
     }
 
+    // Lectura VACÍA (no apareció ni el par ni el agregado) = la página no alcanzó
+    // a renderizar el dato. Es transitorio → NO marcamos credits_synced_at para
+    // que se reintente en la próxima corrida (no lo damos por "ya sincronizado").
+    if (reading.pairs.length === 0 && reading.aggregate == null) {
+      skipped++;
+      bump("lecturaVacia");
+      return;
+    }
+
     // Cada cliente tiene UNA membresía activa (la vista), así que pasamos 1.
     const remainingCredits = resolveRemainingFor(
       { sesiones_totales: total },
@@ -347,7 +376,8 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
     if (remainingCredits == null) {
       skipped++;
       bump("ambiguo");
-      // marcamos credits_synced_at igual (es estructural, reintentar no ayuda)
+      // Hubo datos pero no resolvió (estructural) — marcamos para no reintentar
+      // en vano. (La lectura vacía sí se reintenta, arriba.)
       await supabase
         .from("memberships")
         .update({ credits_synced_at: nowIso })
