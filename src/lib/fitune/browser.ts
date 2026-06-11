@@ -2,25 +2,36 @@
  * browser.ts
  * Setup del browser para el ejecutor de FitTune.
  *
- * Arquitectura (post 2026-05-13):
+ * Arquitectura (post 2026-06-11):
  *  - En DEV (NODE_ENV=development): Playwright local headless.
- *  - En PROD (Vercel): Browserbase via CDP — browser headed en proxy residencial
- *    con stealth para pasar Cloudflare Turnstile.
+ *  - En PROD (Vercel): un browser-cloud via CDP — browser headed en IP
+ *    residencial con stealth para pasar Cloudflare Turnstile. Dos proveedores:
+ *      · STEEL.DEV (preferido) — free tier de 100 horas/mes. `useProxy:true`
+ *        activa su red de proxies residenciales (clave para Cloudflare).
+ *      · Browserbase (fallback) — se usa solo si NO hay STEEL_API_KEY.
+ *    Se elige por env: si STEEL_API_KEY está seteada, gana Steel. Para volver a
+ *    Browserbase, basta borrar STEEL_API_KEY y dejar las BROWSERBASE_*.
  *
- * Por qué Browserbase:
+ * Por qué un browser-cloud (sea Steel o Browserbase):
  *  - admin.fitune.io está detrás de Cloudflare Turnstile.
  *  - El cookie `cf_clearance` está bindeado a la IP que lo generó. Aunque
  *    capturemos el storageState desde la Mac de Mel (IP residencial), Cloudflare
  *    lo rechaza cuando Vercel intenta usarlo desde IPs de datacenter.
- *  - Browserbase corre browsers headed en IPs residenciales con stealth headers,
- *    así que Cloudflare lo trata como humano y nos deja pasar.
+ *  - Estos servicios corren browsers headed en IPs residenciales con stealth,
+ *    así que Cloudflare los trata como humano y nos dejan pasar.
  *  - El storageState sigue siendo útil porque trae las cookies de SESIÓN de
- *    FitTune (las que dicen "esta persona ya está logueada"). Browserbase
+ *    FitTune (las que dicen "esta persona ya está logueada"). El browser-cloud
  *    resuelve el Cloudflare; el storageState resuelve el login.
  *
- * Env vars requeridas en Vercel:
- *  - BROWSERBASE_API_KEY
- *  - BROWSERBASE_PROJECT_ID
+ * Env vars en Vercel:
+ *  - STEEL_API_KEY                          (preferido)
+ *  - STEEL_SESSION_TIMEOUT_MS               (opcional, default 180000 = 3 min)
+ *  - STEEL_PROXY_SERVER                     (opcional, BYOP — proxy residencial
+ *                                            propio; FUNCIONA en plan gratis)
+ *  - STEEL_USE_PROXY=true                   (opcional, proxy residencial managed
+ *                                            de Steel; requiere plan pagado)
+ *  - STEEL_SOLVE_CAPTCHA=true               (opcional, requiere plan pagado)
+ *  - BROWSERBASE_API_KEY / BROWSERBASE_PROJECT_ID   (fallback)
  */
 
 import type {
@@ -44,10 +55,105 @@ export class FituneSessionExpiredError extends Error {
 }
 
 const IS_DEV = process.env.NODE_ENV === "development";
+// Steel gana si su key está seteada. Browserbase queda como fallback.
+const USE_STEEL = !IS_DEV && !!process.env.STEEL_API_KEY;
 const USE_BROWSERBASE =
   !IS_DEV &&
+  !USE_STEEL &&
   !!process.env.BROWSERBASE_API_KEY &&
   !!process.env.BROWSERBASE_PROJECT_ID;
+
+/** Respuesta (parcial) del endpoint REST de Steel al crear una sesión. */
+interface SteelSession {
+  id: string;
+  sessionViewerUrl?: string;
+}
+
+/**
+ * Crea una sesión en Steel.dev y devuelve su id. La URL CDP se arma aparte con
+ * el apiKey + sessionId. `useProxy:true` activa proxies residenciales (incluido
+ * en el free tier) — es lo que nos deja pasar Cloudflare Turnstile.
+ */
+async function createSteelSession(): Promise<SteelSession> {
+  const apiKey = process.env.STEEL_API_KEY!;
+  const timeout = Number.parseInt(
+    process.env.STEEL_SESSION_TIMEOUT_MS ?? "180000",
+    10
+  );
+
+  // ── Configuración de proxy/captcha por env (default = free-tier safe) ──────
+  // OJO: en el plan Hobby (gratis) de Steel, los proxies residenciales MANEJADOS
+  // y el captcha-solve NO están incluidos (son de planes pagados). Por eso el
+  // default es SIN proxy (IP de datacenter + stealth), igual que la apuesta que
+  // ya funcionaba con Browserbase free. Perillas:
+  //   - STEEL_PROXY_SERVER: BYOP (trae tu propio proxy residencial). FUNCIONA en
+  //     el plan gratis. Formato: http://user:pass@host:port
+  //   - STEEL_USE_PROXY=true: proxies residenciales MANEJADOS de Steel (requiere
+  //     plan Developer+).
+  //   - STEEL_SOLVE_CAPTCHA=true: captcha-solve (requiere plan pagado).
+  const body: Record<string, unknown> = { timeout };
+
+  const byop = process.env.STEEL_PROXY_SERVER?.trim();
+  let proxyMode = "OFF (datacenter)";
+  if (byop) {
+    body.useProxy = { server: byop };
+    proxyMode = "BYOP";
+  } else if (process.env.STEEL_USE_PROXY === "true") {
+    body.useProxy = true;
+    proxyMode = "managed-residential";
+  }
+  if (process.env.STEEL_SOLVE_CAPTCHA === "true") body.solveCaptcha = true;
+
+  console.log(
+    `[fitune:browser] Steel request proxy=${proxyMode} solveCaptcha=${
+      body.solveCaptcha ? "ON" : "OFF"
+    }`
+  );
+
+  const res = await fetch("https://api.steel.dev/v1/sessions", {
+    method: "POST",
+    headers: {
+      "steel-api-key": apiKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "<no body>");
+    throw new Error(`Steel /v1/sessions falló: HTTP ${res.status} — ${text}`);
+  }
+
+  const data = (await res.json()) as SteelSession;
+  if (!data?.id) {
+    throw new Error(
+      `Steel no devolvió id de sesión. Respuesta: ${JSON.stringify(data)}`
+    );
+  }
+  return data;
+}
+
+/**
+ * Libera una sesión de Steel para no quemar horas del free tier. Best-effort:
+ * si falla, la sesión igual se auto-cierra por su `timeout`.
+ */
+async function releaseSteelSession(id: string): Promise<void> {
+  const apiKey = process.env.STEEL_API_KEY;
+  if (!apiKey) return;
+  try {
+    await fetch(`https://api.steel.dev/v1/sessions/${id}/release`, {
+      method: "POST",
+      headers: { "steel-api-key": apiKey },
+    });
+    console.log(`[fitune:browser] Steel session ${id} liberada`);
+  } catch (e) {
+    console.warn(
+      `[fitune:browser] no se pudo liberar Steel session ${id}: ${
+        e instanceof Error ? e.message : String(e)
+      }`
+    );
+  }
+}
 
 /** Respuesta del endpoint REST de Browserbase para crear sesión. */
 interface BrowserbaseSession {
@@ -181,6 +287,35 @@ export async function getAuthenticatedContext(): Promise<{
   );
 
   const { chromium } = await import("playwright-core");
+
+  if (USE_STEEL) {
+    console.log(
+      "[fitune:browser] PROD: conectando a Steel.dev (proxy residencial + stealth)..."
+    );
+    const session = await createSteelSession();
+    console.log(`[fitune:browser] Steel session id=${session.id}`);
+    if (session.sessionViewerUrl) {
+      console.log(`[fitune:browser] Session viewer: ${session.sessionViewerUrl}`);
+    }
+
+    const connectUrl = `wss://connect.steel.dev?apiKey=${encodeURIComponent(
+      process.env.STEEL_API_KEY!
+    )}&sessionId=${session.id}`;
+    const browser = await chromium.connectOverCDP(connectUrl);
+    // Steel pre-crea un context por sesión — usar ese en vez de newContext().
+    const context = browser.contexts()[0] ?? (await browser.newContext());
+    await injectStorageState(context, state);
+
+    // Liberar la sesión de Steel cuando el caller cierre el browser (para no
+    // quemar horas del free tier). Envolvemos browser.close sin tocar callers.
+    const origClose = browser.close.bind(browser);
+    browser.close = async () => {
+      await releaseSteelSession(session.id);
+      return origClose();
+    };
+
+    return { browser, context };
+  }
 
   if (USE_BROWSERBASE) {
     console.log(
