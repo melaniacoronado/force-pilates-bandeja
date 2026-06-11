@@ -36,6 +36,7 @@
 import type { Page, Frame } from "playwright-core";
 import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
 import { assertFituneSessionOnPage } from "./auth";
+import { gotoWithRetry } from "./nav";
 import { getMexicoToday } from "@/lib/dates";
 
 const BASE = "https://admin.fitune.io/admin";
@@ -650,9 +651,9 @@ export async function fetchClientsCsvFromFitune(
     // hacía ensureFituneSession — cada paso por Cloudflare cuesta ~10-15s en
     // Browserbase). La sesión se valida sobre esta misma página.
     console.log(`[fitune:clients] Navegando directo a ${REPORT_PATH} (rango="${range}")...`);
-    await page.goto(`${BASE}${REPORT_PATH}`, {
-      waitUntil: "domcontentloaded",
-      timeout: 45_000,
+    // Reintento si el SPA redirige a su página default (browser frío en Steel).
+    await gotoWithRetry(page, `${BASE}${REPORT_PATH}`, REPORT_PATH, {
+      label: "fitune:clients",
     });
     await assertFituneSessionOnPage(page);
     console.log("[fitune:clients] URL:", page.url());

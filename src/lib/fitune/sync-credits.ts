@@ -28,6 +28,7 @@
 import type { Page } from "playwright-core";
 import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
 import { assertFituneSessionOnPage } from "./auth";
+import { gotoWithRetry } from "./nav";
 import { createServiceClient } from "@/lib/supabase/server";
 
 const BASE = "https://admin.fitune.io/admin";
@@ -84,9 +85,10 @@ async function readClientCredits(
   fituneId: string
 ): Promise<CreditReading> {
   const url = `${BASE}/app/clients/${fituneId}/edit`;
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
-  // Margen para que el SPA (Vue) hidrate y monte la card de membresías.
-  await page.waitForTimeout(1_800);
+  // Reintento si el SPA redirige a su página default (browser frío en Steel).
+  await gotoWithRetry(page, url, `/clients/${fituneId}`, { label: "sync:credits" });
+  // Margen extra para que el SPA (Vue) hidrate y monte la card de membresías.
+  await page.waitForTimeout(1_000);
 
   // Abrir el tab "Membresías" para forzar la carga del detalle del ciclo.
   // OJO: el sidebar también tiene un item "Membresías" → hay que clickear el
