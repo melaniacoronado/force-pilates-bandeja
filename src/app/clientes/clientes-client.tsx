@@ -14,11 +14,12 @@ interface Props {
   lastSync: LastSyncInfo | null;
 }
 
-type Filter = "all" | "activo" | "vence_pronto" | "sin_paquete";
+type Filter = "all" | "activo" | "con_creditos" | "vence_pronto" | "sin_paquete";
 
 const FILTERS: { key: Filter; label: string; shortLabel: string }[] = [
   { key: "all",          label: "Todos",        shortLabel: "Todos" },
   { key: "activo",       label: "Con paquete",  shortLabel: "Activos" },
+  { key: "con_creditos", label: "Con créditos", shortLabel: "Créditos" },
   { key: "vence_pronto", label: "Vence pronto", shortLabel: "Vencen" },
   { key: "sin_paquete",  label: "Sin paquete",  shortLabel: "Sin paq." },
 ];
@@ -44,6 +45,13 @@ function daysUntil(iso: string | null): number | null {
   return Math.round(diff / 86_400_000);
 }
 
+/** ¿El cliente tiene créditos disponibles (o paquete Ilimitado vigente)? */
+function tieneCreditosDisponibles(c: ClienteListItem): boolean {
+  if (!c.paquete_activo) return false;
+  if (c.paquete_activo === "Ilimitado") return true;
+  return typeof c.sesiones_restantes === "number" && c.sesiones_restantes > 0;
+}
+
 export function ClientesClient({ initialClientes, lastSync }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("activo");
@@ -51,12 +59,19 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
 
   // Counts por categoría — siempre sobre la lista completa (no afectados por search).
   const counts = useMemo(() => {
-    const c = { all: initialClientes.length, activo: 0, vence_pronto: 0, sin_paquete: 0 };
+    const c = {
+      all: initialClientes.length,
+      activo: 0,
+      con_creditos: 0,
+      vence_pronto: 0,
+      sin_paquete: 0,
+    };
     for (const cl of initialClientes) {
       if (!cl.paquete_activo) {
         c.sin_paquete++;
       } else {
         c.activo++;
+        if (tieneCreditosDisponibles(cl)) c.con_creditos++;
         const d = daysUntil(cl.paquete_vence);
         if (d !== null && d <= SOON_DAYS && d >= 0) c.vence_pronto++;
       }
@@ -75,6 +90,7 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
       }
       // Filtro de categoría
       if (filter === "activo") return Boolean(c.paquete_activo);
+      if (filter === "con_creditos") return tieneCreditosDisponibles(c);
       if (filter === "sin_paquete") return !c.paquete_activo;
       if (filter === "vence_pronto") {
         if (!c.paquete_activo) return false;

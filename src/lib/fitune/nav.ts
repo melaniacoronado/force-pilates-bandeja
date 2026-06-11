@@ -24,13 +24,14 @@ export async function gotoWithRetry(
   page: Page,
   url: string,
   expectIncludes: string,
-  opts: { attempts?: number; label?: string } = {}
+  opts: { attempts?: number; label?: string; timeoutMs?: number } = {}
 ): Promise<boolean> {
   const attempts = opts.attempts ?? 3;
   const tag = opts.label ?? "fitune:nav";
+  const timeout = opts.timeoutMs ?? 45_000;
 
   for (let i = 1; i <= attempts; i++) {
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout });
     // Settle para que el SPA bootee/redirija antes de decidir. El 1er intento
     // espera un poco más (boot completo); los reintentos menos (ya está caliente).
     await page.waitForTimeout(i === 1 ? 1_800 : 1_200);

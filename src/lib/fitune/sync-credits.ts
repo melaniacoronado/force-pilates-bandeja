@@ -36,8 +36,19 @@ const BASE = "https://admin.fitune.io/admin";
 /** Cuántas membresías procesar como máximo por corrida (cap de seguridad). */
 const MAX_PER_RUN = Number.parseInt(process.env.FITUNE_CREDITS_MAX ?? "40", 10);
 
-/** Deadline interno: dejamos de visitar clientes a los ~48s para no morir a 60s. */
-const DEADLINE_MS = Number.parseInt(process.env.FITUNE_CREDITS_DEADLINE_MS ?? "48000", 10);
+/** Deadline SUAVE: los workers dejan de tomar clientes nuevos a los ~46s. */
+const DEADLINE_MS = Number.parseInt(process.env.FITUNE_CREDITS_DEADLINE_MS ?? "46000", 10);
+
+/**
+ * Deadline DURO (wall-clock del pool): aunque un worker quede colgado dentro de
+ * una navegación, a los ~48s cortamos y devolvemos lo parcial (lo ya escrito en
+ * BD se queda; el resto rota a la próxima corrida). Evita el "Task timed out
+ * after 60 seconds" de Vercel Hobby.
+ */
+const HARD_DEADLINE_MS = Number.parseInt(
+  process.env.FITUNE_CREDITS_HARD_DEADLINE_MS ?? "48000",
+  10
+);
 
 export interface CreditsSyncResult {
   seen: number; // membresías activas candidatas (en BD)
@@ -86,7 +97,13 @@ async function readClientCredits(
 ): Promise<CreditReading> {
   const url = `${BASE}/app/clients/${fituneId}/edit`;
   // Reintento si el SPA redirige a su página default (browser frío en Steel).
-  await gotoWithRetry(page, url, `/clients/${fituneId}`, { label: "sync:credits" });
+  // Timeout corto + 2 intentos: una navegación colgada NO debe comerse los 60s
+  // (el pool tiene además un deadline duro que devuelve lo parcial).
+  await gotoWithRetry(page, url, `/clients/${fituneId}`, {
+    label: "sync:credits",
+    attempts: 2,
+    timeoutMs: 18_000,
+  });
   // Margen extra para que el SPA (Vue) hidrate y monte la card de membresías.
   await page.waitForTimeout(1_000);
 
@@ -252,9 +269,12 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
   //    el deadline. Cada fila = un cliente con su membresía activa (la vista da 1
   //    por cliente). El paralelismo es lo que hace que quepan TODOS en una sola
   //    corrida de 60s (antes, en serie, ~3-5s/cliente no alcanzaba para ~20).
+  // Default 2: con 4 pestañas concurrentes el browser de Steel se trababa
+  // (confirmado por Mel en el session viewer) — probablemente 4 navs simultáneas
+  // por Cloudflare en la IP datacenter. 2 es el balance estable.
   const CONCURRENCY = Math.max(
     1,
-    Number.parseInt(process.env.FITUNE_CREDITS_CONCURRENCY ?? "4", 10)
+    Number.parseInt(process.env.FITUNE_CREDITS_CONCURRENCY ?? "2", 10)
   );
 
   let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
@@ -273,6 +293,7 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
   let attempted = 0; // filas que sí empezamos a procesar (para `remaining`)
   let assertDone = false; // la validación de sesión se hace UNA vez
   let fatal: unknown = null; // si la sesión expiró, abortamos todo el pool
+  let stop = false; // el deadline duro lo prende para frenar a los workers
 
   /** Procesa un cliente en la pestaña dada. Muta los contadores compartidos. */
   async function processOne(
@@ -359,7 +380,7 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
 
   /** Un worker jala índices del cursor compartido hasta agotar/deadline/fatal. */
   async function worker(page: Page): Promise<void> {
-    while (!fatal) {
+    while (!fatal && !stop) {
       if (Date.now() - started > DEADLINE_MS) return;
       const i = cursor++;
       if (i >= limit) return;
@@ -376,7 +397,29 @@ export async function syncCreditsFromFitune(): Promise<CreditsSyncResult> {
     const pages = await Promise.all(
       Array.from({ length: poolSize }, () => ctx.context.newPage())
     );
-    await Promise.all(pages.map((p) => worker(p)));
+
+    // Corremos el pool contra un DEADLINE DURO: si los workers no terminan en
+    // HARD_DEADLINE_MS (porque alguno se colgó en una navegación), cortamos y
+    // devolvemos lo parcial — lo ya escrito en BD se queda, el resto rota.
+    const poolDone = Promise.all(
+      pages.map((p) => worker(p).catch(() => undefined))
+    );
+    let timedOut = false;
+    await Promise.race([
+      poolDone,
+      new Promise<void>((resolve) =>
+        setTimeout(() => {
+          stop = true;
+          timedOut = true;
+          resolve();
+        }, HARD_DEADLINE_MS)
+      ),
+    ]);
+    if (timedOut) {
+      console.warn(
+        `[sync:credits] deadline duro (${HARD_DEADLINE_MS}ms) — devuelvo parcial; el resto rota a la próxima corrida`
+      );
+    }
 
     // Si algún worker detectó sesión expirada, propagamos (push accionable).
     if (fatal) throw fatal;

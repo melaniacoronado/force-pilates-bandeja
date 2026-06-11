@@ -9,7 +9,7 @@
  *     nuevo, que se queda hasta que lo cierres (a veces los toasts no se ven).
  */
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw, X, Check, AlertTriangle, Users, CreditCard, CalendarDays, Coins } from "lucide-react";
 import { toast } from "sonner";
@@ -50,6 +50,30 @@ interface SyncResult {
   creditos: PartSummary | null;
 }
 
+// El panel de resultados se PERSISTE en localStorage para que sobreviva a
+// cambios de página / reload — solo se cierra cuando Mel pica la ✕.
+const SYNC_RESULT_KEY = "force_sync_result_v1";
+
+function loadPersistedResult(): SyncResult | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SYNC_RESULT_KEY);
+    return raw ? (JSON.parse(raw) as SyncResult) : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistResult(r: SyncResult | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (r) window.localStorage.setItem(SYNC_RESULT_KEY, JSON.stringify(r));
+    else window.localStorage.removeItem(SYNC_RESULT_KEY);
+  } catch {
+    // localStorage lleno / bloqueado — no es crítico.
+  }
+}
+
 export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -58,6 +82,12 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   // Resultado detallado de la última corrida, para el panel fijo.
   const [result, setResult] = useState<SyncResult | null>(null);
   const running = busy || isPending;
+
+  // Al montar (incluye cambios de página), recuperar el último panel guardado.
+  useEffect(() => {
+    const persisted = loadPersistedResult();
+    if (persisted) setResult(persisted);
+  }, []);
 
   async function onClick() {
     if (running) return;
@@ -89,13 +119,15 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       toast.loading("Actualizando créditos…", { id: toastId });
       const cr: CreditsSyncRunSummary = await syncCreditsStep(c, m, r);
 
-      setResult({
+      const newResult: SyncResult = {
         at: Date.now(),
         clientes: c,
         membresias: m,
         reservas: r,
         creditos: cr,
-      });
+      };
+      setResult(newResult);
+      persistResult(newResult);
 
       const cOk = c?.ok ?? false;
       const mOk = m?.ok ?? false;
@@ -200,7 +232,15 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         </button>
       </div>
 
-      {result && <SyncResultPanel result={result} onClose={() => setResult(null)} />}
+      {result && (
+        <SyncResultPanel
+          result={result}
+          onClose={() => {
+            setResult(null);
+            persistResult(null);
+          }}
+        />
+      )}
     </div>
   );
 }
