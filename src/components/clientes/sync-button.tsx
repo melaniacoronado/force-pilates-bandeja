@@ -152,24 +152,165 @@ function readProgress(): { value: number; phase: string } | null {
   return progValue == null ? null : { value: progValue, phase: progPhase };
 }
 
+// ─── Orquestación del sync A NIVEL DE MÓDULO ─────────────────────────────────
+// Antes el bucle vivía en el onClick del componente, atado a la página: al
+// navegar entre /clientes y /agenda la instancia se desmontaba y el proceso se
+// interrumpía (había que re-picar). Aquí el bucle es una función de módulo: el
+// botón solo la dispara, y sigue corriendo aunque cambies de página (mismo
+// contexto JS, sin desmontes que la maten). Cualquier SyncButton montado lee el
+// progreso del store y se entera del fin por SYNC_DONE_EVENT.
+// (Sigue siendo client-side: cerrar/segundo-plano la app sí la detiene — eso
+// requeriría mover la orquestación al servidor.)
+const SYNC_DONE_EVENT = "force-sync-done";
+let syncRunning = false;
+let lastFinish: { status: "success" | "error"; at: number } | null = null;
+
+function readRunning(): boolean {
+  return syncRunning;
+}
+function readLastFinish(): { status: "success" | "error"; at: number } | null {
+  return lastFinish;
+}
+
+async function runSync(): Promise<void> {
+  if (syncRunning) return;
+  syncRunning = true;
+  progStage(4, 15, "Sincronizando clientes…"); // emite → refleja "corriendo"
+  try {
+    let c: SyncRunSummary | null = null;
+    try {
+      c = await syncClientsStep();
+    } catch {
+      c = null;
+    }
+
+    progStage(17, 27, "Sincronizando membresías…");
+    let m: MembershipsSyncRunSummary | null = null;
+    try {
+      m = await syncMembershipsStep();
+    } catch {
+      m = null;
+    }
+
+    progStage(29, 38, "Sincronizando reservas…");
+    let r: ReservationsSyncRunSummary | null = null;
+    try {
+      r = await syncReservationsStep();
+    } catch {
+      r = null;
+    }
+
+    progStage(40, 48, "Actualizando créditos…");
+    const cr: CreditsSyncRunSummary = await syncCreditsStep(c, m, r);
+    const roundSince = cr.roundSince ?? new Date().toISOString();
+
+    let crTotal = { ok: cr.ok, updated: cr.updated, newNames: [...cr.newNames] };
+    let last = cr;
+    let guard = 0;
+    // Progreso de créditos por contador real: R0 = pendientes tras el 1er batch;
+    // la barra va de 40% a 96% conforme `remaining` baja a 0.
+    const R0 = cr.remaining;
+    const creditsProg = (remaining: number) =>
+      !R0 || R0 <= 0
+        ? 96
+        : 40 + 56 * Math.min(1, Math.max(0, (R0 - remaining) / R0));
+    const creditsStage = (remaining: number) =>
+      progStage(
+        creditsProg(remaining),
+        creditsProg(Math.max(0, remaining - 5)),
+        remaining > 0
+          ? `Actualizando créditos… faltan ${remaining}`
+          : "Actualizando créditos…"
+      );
+    creditsStage(cr.remaining);
+    while (last.ok && last.remaining > 0 && guard < 12) {
+      guard++;
+      creditsStage(last.remaining);
+      last = await syncCreditsContinue(roundSince);
+      crTotal = {
+        ok: crTotal.ok && last.ok,
+        updated: crTotal.updated + last.updated,
+        newNames: [...crTotal.newNames, ...last.newNames].slice(0, 60),
+      };
+    }
+    creditsStage(last.remaining);
+
+    const crAgg: CreditsSyncRunSummary = {
+      ...cr,
+      ok: crTotal.ok,
+      updated: crTotal.updated,
+      newNames: crTotal.newNames,
+      remaining: last.remaining,
+    };
+
+    // Push "sincronización terminada" al FINAL del bucle.
+    await notifySyncFinished(c, m, r, crAgg).catch(() => undefined);
+
+    const newResult: SyncResult = {
+      at: Date.now(),
+      clientes: c,
+      membresias: m,
+      reservas: r,
+      creditos: crAgg,
+    };
+    persistResult(newResult); // emite SYNC_RESULT_EVENT → panel en todas las instancias
+
+    const anyOk =
+      (c?.ok ?? false) || (m?.ok ?? false) || (r?.ok ?? false) || crAgg.ok;
+    if (anyOk) {
+      lastFinish = { status: "success", at: Date.now() };
+    } else {
+      toast.error(
+        c?.error ?? m?.error ?? r?.error ?? crAgg.error ?? "No se pudo sincronizar",
+        { duration: 9000 }
+      );
+      lastFinish = { status: "error", at: Date.now() };
+    }
+    progFinish();
+  } catch {
+    toast.error("Error inesperado en la sincronización");
+    lastFinish = { status: "error", at: Date.now() };
+    progFinish();
+  } finally {
+    syncRunning = false;
+    emitProgress(); // refleja "corriendo=false" en el botón de cualquier página
+    setTimeout(() => progClear(), 700);
+    try {
+      window.dispatchEvent(new CustomEvent(SYNC_DONE_EVENT));
+    } catch {
+      // sin CustomEvent — no es crítico.
+    }
+  }
+}
+
 export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [busy, setBusy] = useState(false);
-  const [local, setLocal] = useState<{ status: "success" | "error"; at: number } | null>(null);
+  const [local, setLocal] = useState<{ status: "success" | "error"; at: number } | null>(
+    () => readLastFinish()
+  );
   // Resultado detallado de la última corrida, para el panel fijo.
   const [result, setResult] = useState<SyncResult | null>(null);
-  // Barra de progreso del sync (reemplaza el toast "Sincronizando…"). Vive en un
-  // store de módulo (ver arriba) para sobrevivir navegación/remontes; aquí solo
-  // nos re-renderizamos cuando el store emite, y leemos su valor.
+  // La barra, el estado "corriendo" y el resultado viven en el store de módulo,
+  // así sobreviven a navegar entre páginas y a los remontes por revalidatePath.
+  // Aquí solo nos re-renderizamos cuando el store emite.
   const [, forceRender] = useState(0);
   useEffect(() => {
-    const on = () => forceRender((n) => n + 1);
-    window.addEventListener(SYNC_PROGRESS_EVENT, on);
-    return () => window.removeEventListener(SYNC_PROGRESS_EVENT, on);
-  }, []);
+    const onProg = () => forceRender((n) => n + 1);
+    const onDone = () => {
+      const lf = readLastFinish();
+      if (lf) setLocal(lf);
+      startTransition(() => router.refresh());
+    };
+    window.addEventListener(SYNC_PROGRESS_EVENT, onProg);
+    window.addEventListener(SYNC_DONE_EVENT, onDone);
+    return () => {
+      window.removeEventListener(SYNC_PROGRESS_EVENT, onProg);
+      window.removeEventListener(SYNC_DONE_EVENT, onDone);
+    };
+  }, [router, startTransition]);
   const prog = readProgress();
-  const running = busy || isPending;
+  const running = readRunning() || isPending;
 
   // Reflejar SIEMPRE el último resultado persistido: al montar (cambios de
   // página), cuando otra instancia lo guarda a mitad del sync (evento in-page
@@ -186,125 +327,6 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       window.removeEventListener("storage", apply);
     };
   }, []);
-
-  async function onClick() {
-    if (running) return;
-    setBusy(true);
-    // No limpiamos el panel viejo aquí: se queda visible y lo reemplaza el
-    // resultado nuevo vía persistResult al terminar.
-    progStage(4, 15, "Sincronizando clientes…");
-    try {
-      // Tres requests separados (cada uno en su propia función de Vercel, 60s).
-      let c: SyncRunSummary | null = null;
-      try {
-        c = await syncClientsStep();
-      } catch {
-        c = null;
-      }
-      progStage(17, 27, "Sincronizando membresías…");
-      let m: MembershipsSyncRunSummary | null = null;
-      try {
-        m = await syncMembershipsStep();
-      } catch {
-        m = null;
-      }
-      progStage(29, 38, "Sincronizando reservas…");
-      let r: ReservationsSyncRunSummary | null = null;
-      try {
-        r = await syncReservationsStep();
-      } catch {
-        r = null;
-      }
-      progStage(40, 48, "Actualizando créditos…");
-      const cr: CreditsSyncRunSummary = await syncCreditsStep(c, m, r);
-      // `since` de la ronda lo genera el servidor (lo regresa el paso 4); todas
-      // las continuaciones lo reusan, así se refresca a TODOS y el bucle termina
-      // cuando ya pasó por todos. Un re-pico = ronda nueva = refresca de nuevo.
-      const roundSince = cr.roundSince ?? new Date().toISOString();
-
-      // Auto-encadenado: el sync de créditos hace 4 clientes por llamada (serial,
-      // para no trabarse). Re-disparamos hasta que pasó por todos (remaining=0)
-      // — cada llamada es su propia función de Vercel (60s). Tope de seguridad.
-      let crTotal = { ok: cr.ok, updated: cr.updated, newNames: [...cr.newNames] };
-      let last = cr;
-      let guard = 0;
-      // Progreso de créditos por contador real: R0 = pendientes tras el 1er
-      // batch; la barra va de 40% a 96% conforme `remaining` baja a 0.
-      const R0 = cr.remaining;
-      const creditsProg = (remaining: number) =>
-        !R0 || R0 <= 0
-          ? 96
-          : 40 + 56 * Math.min(1, Math.max(0, (R0 - remaining) / R0));
-      // Etapa de créditos: piso = progreso del `remaining` actual; tope = donde
-      // caerá tras el próximo batch (−5), para que el trickle creepee natural.
-      const creditsStage = (remaining: number) =>
-        progStage(
-          creditsProg(remaining),
-          creditsProg(Math.max(0, remaining - 5)),
-          remaining > 0
-            ? `Actualizando créditos… faltan ${remaining}`
-            : "Actualizando créditos…"
-        );
-      creditsStage(cr.remaining);
-      while (last.ok && last.remaining > 0 && guard < 12) {
-        guard++;
-        creditsStage(last.remaining);
-        last = await syncCreditsContinue(roundSince);
-        crTotal = {
-          ok: crTotal.ok && last.ok,
-          updated: crTotal.updated + last.updated,
-          newNames: [...crTotal.newNames, ...last.newNames].slice(0, 60),
-        };
-      }
-      creditsStage(last.remaining);
-      // Resumen agregado de créditos para el panel/toasts.
-      const crAgg: CreditsSyncRunSummary = {
-        ...cr,
-        ok: crTotal.ok,
-        updated: crTotal.updated,
-        newNames: crTotal.newNames,
-        remaining: last.remaining,
-      };
-
-      // Push "sincronización terminada" al FINAL del bucle (no a medias). Va a
-      // todos, con o sin cambios. No bloquea el flujo si falla.
-      await notifySyncFinished(c, m, r, crAgg).catch(() => undefined);
-
-      const newResult: SyncResult = {
-        at: Date.now(),
-        clientes: c,
-        membresias: m,
-        reservas: r,
-        creditos: crAgg,
-      };
-      setResult(newResult);
-      persistResult(newResult);
-
-      const anyOk = (c?.ok ?? false) || (m?.ok ?? false) || (r?.ok ?? false) || crAgg.ok;
-      if (anyOk) {
-        setLocal({ status: "success", at: Date.now() });
-      } else {
-        // Solo los errores siguen como toast; el resto del feedback es la barra
-        // + el panel de resultados (que muestra el desglose por parte).
-        toast.error(
-          c?.error ?? m?.error ?? r?.error ?? crAgg.error ?? "No se pudo sincronizar",
-          { duration: 9000 }
-        );
-        setLocal({ status: "error", at: Date.now() });
-      }
-      // Completar la barra al 100%.
-      progFinish();
-    } catch {
-      toast.error("Error inesperado en la sincronización");
-      setLocal({ status: "error", at: Date.now() });
-      progFinish();
-    } finally {
-      setBusy(false);
-      // Dejar ver el 100% un instante y luego ocultar la barra.
-      setTimeout(() => progClear(), 700);
-      startTransition(() => router.refresh());
-    }
-  }
 
   const effective: LastSyncInfo | null = local
     ? {
@@ -348,7 +370,7 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         </span>
         <button
           type="button"
-          onClick={onClick}
+          onClick={() => void runSync()}
           disabled={running}
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full border border-border/70",
