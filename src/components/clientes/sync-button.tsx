@@ -9,7 +9,7 @@
  *     nuevo, que se queda hasta que lo cierres (a veces los toasts no se ven).
  */
 
-import { useState, useTransition, useEffect, useRef } from "react";
+import { useState, useTransition, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw, X, Check, AlertTriangle, Users, CreditCard, CalendarDays, Coins } from "lucide-react";
 import { toast } from "sonner";
@@ -89,6 +89,69 @@ function persistResult(r: SyncResult | null): void {
   }
 }
 
+// ─── Store de progreso a NIVEL DE MÓDULO ─────────────────────────────────────
+// El progreso del sync no puede ser estado local del componente: al navegar
+// entre /clientes y /agenda (o al remontar por revalidatePath), montaría un
+// SyncButton nuevo con el progreso en null y la barra desaparecería, aunque el
+// bucle siga corriendo en la instancia vieja. Con un singleton de módulo el
+// progreso sobrevive navegación/remontes (mismo contexto JS), y todas las
+// instancias montadas lo leen vía el evento. El trickle también vive aquí (un
+// solo intervalo) para no multiplicarlo por instancia.
+const SYNC_PROGRESS_EVENT = "force-sync-progress";
+let progValue: number | null = null;
+let progPhase = "";
+let progCap = 0;
+let progTimer: ReturnType<typeof setInterval> | null = null;
+
+function emitProgress(): void {
+  try {
+    window.dispatchEvent(new CustomEvent(SYNC_PROGRESS_EVENT));
+  } catch {
+    // sin CustomEvent — no es crítico.
+  }
+}
+function startTrickle(): void {
+  if (progTimer != null || typeof window === "undefined") return;
+  progTimer = setInterval(() => {
+    if (progValue == null) return;
+    if (progValue < progCap) {
+      progValue = Math.min(progCap, progValue + Math.max(0.15, (progCap - progValue) * 0.05));
+      emitProgress();
+    }
+  }, 350);
+}
+function stopTrickle(): void {
+  if (progTimer != null) {
+    clearInterval(progTimer);
+    progTimer = null;
+  }
+}
+/** Avanza a una fase: fija etiqueta + tope y sube el progreso a un piso mínimo. */
+function progStage(floor: number, cap: number, phase: string): void {
+  progPhase = phase;
+  progCap = cap;
+  progValue = progValue == null ? floor : Math.max(progValue, floor);
+  startTrickle();
+  emitProgress();
+}
+function progFinish(): void {
+  progValue = 100;
+  progPhase = "";
+  progCap = 100;
+  stopTrickle();
+  emitProgress();
+}
+function progClear(): void {
+  progValue = null;
+  progPhase = "";
+  progCap = 0;
+  stopTrickle();
+  emitProgress();
+}
+function readProgress(): { value: number; phase: string } | null {
+  return progValue == null ? null : { value: progValue, phase: progPhase };
+}
+
 export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -96,32 +159,17 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const [local, setLocal] = useState<{ status: "success" | "error"; at: number } | null>(null);
   // Resultado detallado de la última corrida, para el panel fijo.
   const [result, setResult] = useState<SyncResult | null>(null);
-  // Barra de progreso del sync (reemplaza el toast "Sincronizando…").
-  //  - `progress` null = no hay sync corriendo (barra oculta).
-  //  - `phase` = etiqueta del paso actual.
-  //  - `softCapRef` = tope hacia el que el "trickle" sube la barra entre señales
-  //    reales, para que nunca se vea congelada (estilo NProgress).
-  const [progress, setProgress] = useState<number | null>(null);
-  const [phase, setPhase] = useState<string>("");
-  const softCapRef = useRef(0);
-  const running = busy || isPending;
-
-  // Trickle: mientras hay sync, sube la barra poco a poco hacia el softCap del
-  // paso actual. Las señales reales (cambio de fase, créditos restantes) la
-  // empujan por encima; entre señales, esto la mantiene viva.
-  const active = progress !== null;
+  // Barra de progreso del sync (reemplaza el toast "Sincronizando…"). Vive en un
+  // store de módulo (ver arriba) para sobrevivir navegación/remontes; aquí solo
+  // nos re-renderizamos cuando el store emite, y leemos su valor.
+  const [, forceRender] = useState(0);
   useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => {
-      setProgress((p) => {
-        if (p === null) return p;
-        const cap = softCapRef.current;
-        if (p >= cap) return p;
-        return Math.min(cap, p + Math.max(0.15, (cap - p) * 0.05));
-      });
-    }, 350);
-    return () => clearInterval(id);
-  }, [active]);
+    const on = () => forceRender((n) => n + 1);
+    window.addEventListener(SYNC_PROGRESS_EVENT, on);
+    return () => window.removeEventListener(SYNC_PROGRESS_EVENT, on);
+  }, []);
+  const prog = readProgress();
+  const running = busy || isPending;
 
   // Reflejar SIEMPRE el último resultado persistido: al montar (cambios de
   // página), cuando otra instancia lo guarda a mitad del sync (evento in-page
@@ -144,12 +192,7 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
     setBusy(true);
     // No limpiamos el panel viejo aquí: se queda visible y lo reemplaza el
     // resultado nuevo vía persistResult al terminar.
-    // Sube la barra a un "floor" mínimo (las señales reales la empujan; el
-    // trickle la sube hacia softCapRef entre señales).
-    const bump = (floor: number) => setProgress((p) => Math.max(p ?? 0, floor));
-    setPhase("Sincronizando clientes…");
-    softCapRef.current = 15;
-    setProgress(4);
+    progStage(4, 15, "Sincronizando clientes…");
     try {
       // Tres requests separados (cada uno en su propia función de Vercel, 60s).
       let c: SyncRunSummary | null = null;
@@ -158,27 +201,21 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       } catch {
         c = null;
       }
-      setPhase("Sincronizando membresías…");
-      softCapRef.current = 27;
-      bump(17);
+      progStage(17, 27, "Sincronizando membresías…");
       let m: MembershipsSyncRunSummary | null = null;
       try {
         m = await syncMembershipsStep();
       } catch {
         m = null;
       }
-      setPhase("Sincronizando reservas…");
-      softCapRef.current = 38;
-      bump(29);
+      progStage(29, 38, "Sincronizando reservas…");
       let r: ReservationsSyncRunSummary | null = null;
       try {
         r = await syncReservationsStep();
       } catch {
         r = null;
       }
-      setPhase("Actualizando créditos…");
-      softCapRef.current = 48;
-      bump(40);
+      progStage(40, 48, "Actualizando créditos…");
       const cr: CreditsSyncRunSummary = await syncCreditsStep(c, m, r);
       // `since` de la ronda lo genera el servidor (lo regresa el paso 4); todas
       // las continuaciones lo reusan, así se refresca a TODOS y el bucle termina
@@ -198,20 +235,28 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         !R0 || R0 <= 0
           ? 96
           : 40 + 56 * Math.min(1, Math.max(0, (R0 - remaining) / R0));
-      softCapRef.current = creditsProg(cr.remaining);
-      bump(creditsProg(cr.remaining));
+      // Etapa de créditos: piso = progreso del `remaining` actual; tope = donde
+      // caerá tras el próximo batch (−5), para que el trickle creepee natural.
+      const creditsStage = (remaining: number) =>
+        progStage(
+          creditsProg(remaining),
+          creditsProg(Math.max(0, remaining - 5)),
+          remaining > 0
+            ? `Actualizando créditos… faltan ${remaining}`
+            : "Actualizando créditos…"
+        );
+      creditsStage(cr.remaining);
       while (last.ok && last.remaining > 0 && guard < 12) {
         guard++;
-        setPhase(`Actualizando créditos… faltan ${last.remaining}`);
+        creditsStage(last.remaining);
         last = await syncCreditsContinue(roundSince);
         crTotal = {
           ok: crTotal.ok && last.ok,
           updated: crTotal.updated + last.updated,
           newNames: [...crTotal.newNames, ...last.newNames].slice(0, 60),
         };
-        softCapRef.current = creditsProg(last.remaining);
-        bump(creditsProg(last.remaining));
       }
+      creditsStage(last.remaining);
       // Resumen agregado de créditos para el panel/toasts.
       const crAgg: CreditsSyncRunSummary = {
         ...cr,
@@ -248,18 +293,15 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         setLocal({ status: "error", at: Date.now() });
       }
       // Completar la barra al 100%.
-      setPhase("");
-      softCapRef.current = 100;
-      setProgress(100);
+      progFinish();
     } catch {
       toast.error("Error inesperado en la sincronización");
       setLocal({ status: "error", at: Date.now() });
-      softCapRef.current = 100;
-      setProgress(100);
+      progFinish();
     } finally {
       setBusy(false);
       // Dejar ver el 100% un instante y luego ocultar la barra.
-      setTimeout(() => setProgress(null), 700);
+      setTimeout(() => progClear(), 700);
       startTransition(() => router.refresh());
     }
   }
@@ -320,21 +362,23 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         </button>
       </div>
 
-      {/* Barra de progreso del sync (reemplaza el toast "Sincronizando…"). */}
-      {progress !== null && (
+      {/* Barra de progreso del sync (reemplaza el toast "Sincronizando…").
+          Lee del store de módulo, así sobrevive al cambio entre /clientes y
+          /agenda y a los remontes por revalidatePath. */}
+      {prog && (
         <div className="w-full" aria-live="polite">
           <div className="mb-1 flex items-center justify-between gap-2">
             <span className="truncate text-[11.5px] font-medium text-muted-foreground">
-              {phase || "Casi listo…"}
+              {prog.phase || "Casi listo…"}
             </span>
             <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">
-              {Math.round(progress)}%
+              {Math.round(prog.value)}%
             </span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
               className="h-full rounded-full bg-primary transition-[width] duration-500 ease-out"
-              style={{ width: `${progress}%` }}
+              style={{ width: `${prog.value}%` }}
             />
           </div>
         </div>
