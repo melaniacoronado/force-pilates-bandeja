@@ -12,7 +12,7 @@ import { useMemo, useState } from "react";
 import { CalendarDays, Check, ChevronDown, Users2 } from "lucide-react";
 import { SyncButton, type LastSyncInfo } from "@/components/clientes/sync-button";
 import type { AgendaDay, AgendaSlot } from "@/lib/types";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { AppHeader } from "@/components/app-header";
 import { originLabel } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
 
@@ -29,7 +29,9 @@ export function AgendaClient({
   );
 
   return (
-    <main className="container mx-auto max-w-2xl px-4 pb-24 pt-6 sm:px-6">
+    <div className="min-h-screen bg-background">
+      <AppHeader />
+      <main className="container mx-auto max-w-2xl px-4 pb-24 pt-6 sm:px-6">
       {/* Hero */}
       <header className="mb-5">
         <div className="flex items-start justify-between gap-3">
@@ -46,9 +48,6 @@ export function AgendaClient({
               </p>
             </div>
           </div>
-          <ThemeToggle />
-        </div>
-        <div className="mt-3 flex items-center justify-end">
           <SyncButton lastSync={lastSync} />
         </div>
       </header>
@@ -58,7 +57,8 @@ export function AgendaClient({
           <DayCard key={day.fecha} day={day} />
         ))}
       </div>
-    </main>
+      </main>
+    </div>
   );
 }
 

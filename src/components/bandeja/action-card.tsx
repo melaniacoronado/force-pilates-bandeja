@@ -135,7 +135,24 @@ export function ActionCard({ action, highlighted = false }: Props) {
   function update(f: string, v: string) { setForm((p) => ({ ...p, [f]: v })); }
 
   const selectedClient = matches?.find((m) => m.id === selectedClientId) ?? null;
-  const reservaBlocked = action.type === "reserva" && selectedClient && !selectedClient.paquete_activo;
+  // Bloqueo de reserva. Dos motivos, ambos bloqueo duro (deshabilitan Confirmar):
+  //  1) sinPaquete   → el cliente no tiene paquete activo.
+  //  2) sinCreditos  → tiene paquete vigente pero 0 sesiones restantes.
+  //     ("Ilimitado" nunca cuenta como sin créditos.)
+  const sinPaquete = Boolean(
+    action.type === "reserva" && selectedClient && !selectedClient.paquete_activo
+  );
+  const sinCreditos = Boolean(
+    action.type === "reserva" &&
+      selectedClient &&
+      selectedClient.paquete_activo &&
+      selectedClient.paquete_activo !== "Ilimitado" &&
+      !(
+        typeof selectedClient.sesiones_restantes === "number" &&
+        selectedClient.sesiones_restantes > 0
+      )
+  );
+  const reservaBlocked = sinPaquete || sinCreditos;
 
   const canConfirm = (() => {
     if (action.type === "cliente")   return Boolean(form.nombre && form.apellido && form.email);
@@ -296,13 +313,17 @@ export function ActionCard({ action, highlighted = false }: Props) {
         {action.type === "membresia" && selectedClient && <MembresiaForm form={form} update={update} />}
         {action.type === "reserva"   && selectedClient && <ReservaForm   form={form} update={update} />}
 
-        {/* Reserva sin paquete */}
+        {/* Reserva bloqueada: sin paquete o sin créditos */}
         {reservaBlocked && (
           <div className="flex items-start gap-2.5 bg-destructive/8 dark:bg-destructive/10 border border-destructive/20 rounded-xl p-3">
             <CircleAlert className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
             <div className="text-[12px]">
               <strong className="text-foreground">{selectedClient?.nombre} {selectedClient?.apellido}</strong>
-              <span className="text-muted-foreground"> no tiene paquete activo. Crea una membresía primero.</span>
+              {sinPaquete ? (
+                <span className="text-muted-foreground"> no tiene paquete activo. Crea una membresía primero.</span>
+              ) : (
+                <span className="text-muted-foreground"> ya no tiene créditos en su paquete{selectedClient?.paquete_activo ? ` ${selectedClient.paquete_activo}` : ""}. Crea una membresía nueva primero.</span>
+              )}
             </div>
           </div>
         )}
@@ -311,7 +332,7 @@ export function ActionCard({ action, highlighted = false }: Props) {
       {/* ── Footer ────────────────────────────────────── */}
       <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-border bg-muted/20 dark:bg-muted/10">
         {/* Package status chip */}
-        {action.type === "reserva" && selectedClient?.paquete_activo ? (
+        {action.type === "reserva" && !reservaBlocked && selectedClient?.paquete_activo ? (
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success/10 border border-success/20">
             <span className="w-1.5 h-1.5 rounded-full bg-success" />
             <span className="text-[11px] font-semibold text-success">

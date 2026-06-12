@@ -34,12 +34,12 @@ import { createServiceClient } from "@/lib/supabase/server";
 const BASE = "https://admin.fitune.io/admin";
 
 /**
- * Cuántos clientes procesar por corrida. FIJO en 4 (decisión de Mel 2026-06-11):
- * en SERIE, 4 clientes (~8s c/u ≈ 32s) caben cómodos bajo 60s sin trabarse. El
- * resto rota por `credits_synced_at` (los más viejos primero) en las siguientes
+ * Cuántos clientes procesar por corrida. FIJO en 5 (decisión de Mel 2026-06-12):
+ * en SERIE, 5 clientes (~8s c/u ≈ 40s) caben bajo 60s sin trabarse. El resto
+ * rota por `credits_synced_at` (los más viejos primero) en las siguientes
  * corridas. Override por env si algún día se quiere más.
  */
-const MAX_PER_RUN = Number.parseInt(process.env.FITUNE_CREDITS_MAX ?? "4", 10);
+const MAX_PER_RUN = Number.parseInt(process.env.FITUNE_CREDITS_MAX ?? "5", 10);
 
 /** Deadline SUAVE: los workers dejan de tomar clientes nuevos a los ~46s. */
 const DEADLINE_MS = Number.parseInt(process.env.FITUNE_CREDITS_DEADLINE_MS ?? "46000", 10);
@@ -303,7 +303,7 @@ export async function syncCreditsFromFitune(
   //    corrida de 60s (antes, en serie, ~3-5s/cliente no alcanzaba para ~20).
   // SERIAL por default (1): las navegaciones concurrentes trababan el browser de
   // Steel (confirmado por Mel en el session viewer). En serie es estable; con
-  // MAX_PER_RUN=4 caben de sobra en 60s. Override por env si se quiere paralelo.
+  // MAX_PER_RUN=5 caben de sobra en 60s. Override por env si se quiere paralelo.
   const CONCURRENCY = Math.max(
     1,
     Number.parseInt(process.env.FITUNE_CREDITS_CONCURRENCY ?? "1", 10)

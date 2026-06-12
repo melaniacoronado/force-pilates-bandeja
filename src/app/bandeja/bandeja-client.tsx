@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Image from "next/image";
 import {
   Bell,
   Users,
@@ -14,7 +13,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ActionCard } from "@/components/bandeja/action-card";
 import { NotificationBanner } from "@/components/bandeja/notification-banner";
 import { SwipeHint } from "@/components/bandeja/swipe-hint";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { AppHeader } from "@/components/app-header";
 import type { PendingActionRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -219,51 +218,30 @@ export function BandejaClient({ initialActions }: Props) {
   return (
     <div className="min-h-screen bg-background">
       {/* ── HEADER ─────────────────────────────────────────────── */}
-      <header className="sticky top-0 z-20 border-b border-border/60 bg-background/85 backdrop-blur-xl">
-        <div className="mx-auto max-w-2xl px-4 sm:px-6">
-          <div className="flex items-center justify-between h-14 sm:h-16">
-
-            {/* Logo */}
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full overflow-hidden bg-black ring-2 ring-primary/20 shrink-0">
-                <Image src="/logo_force.png" alt="Force" width={32} height={32} priority className="w-full h-full object-cover" />
-              </div>
-              <span className="text-[17px] font-800 tracking-[-0.01em] text-foreground">
-                Force <span className="text-primary font-semibold">Studio</span>
-              </span>
+      <AppHeader
+        actions={
+          <>
+            {/* Bot status — solo sm+ */}
+            <div className="hidden sm:flex items-center gap-1.5 mr-1 px-2.5 py-1 rounded-full bg-success/10 border border-success/20">
+              <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+              <span className="text-[11px] font-semibold text-success tracking-tight">Bot activo</span>
             </div>
 
-            {/* Actions */}
-            <div className="flex items-center gap-1.5">
-              {/* Bot status — solo sm+ */}
-              <div className="hidden sm:flex items-center gap-1.5 mr-1 px-2.5 py-1 rounded-full bg-success/10 border border-success/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
-                <span className="text-[11px] font-semibold text-success tracking-tight">Bot activo</span>
-              </div>
-
-              <ThemeToggle />
-
-              {/* Bell */}
-              <button
-                className="relative w-9 h-9 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted/60 grid place-items-center transition-all duration-150"
-                title="Notificaciones"
-              >
-                <Bell className="w-[17px] h-[17px]" />
-                {counts.total > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 bg-gold text-white text-[9px] font-bold min-w-[16px] h-[16px] px-0.5 rounded-full grid place-items-center border-2 border-background animate-scale-in leading-none">
-                    {counts.total > 9 ? "9+" : counts.total}
-                  </span>
-                )}
-              </button>
-
-              {/* Avatar */}
-              <div className="w-8 h-8 rounded-full bg-primary text-primary-foreground grid place-items-center font-bold text-[13px] shrink-0 ml-0.5">
-                F
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
+            {/* Bell */}
+            <button
+              className="relative w-9 h-9 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted/60 grid place-items-center transition-all duration-150"
+              title="Notificaciones"
+            >
+              <Bell className="w-[17px] h-[17px]" />
+              {counts.total > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 bg-gold text-white text-[9px] font-bold min-w-[16px] h-[16px] px-0.5 rounded-full grid place-items-center border-2 border-background animate-scale-in leading-none">
+                  {counts.total > 9 ? "9+" : counts.total}
+                </span>
+              )}
+            </button>
+          </>
+        }
+      />
 
       <main className="mx-auto max-w-2xl px-4 sm:px-6 pb-20">
 
