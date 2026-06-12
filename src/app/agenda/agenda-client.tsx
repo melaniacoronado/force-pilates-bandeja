@@ -31,7 +31,12 @@ export function AgendaClient({
   return (
     <div className="min-h-screen bg-background">
       <AppHeader />
-      <main className="container mx-auto max-w-2xl px-4 pb-24 pt-6 sm:px-6">
+      <main className="container mx-auto max-w-2xl px-4 pb-24 sm:px-6">
+      {/* ── BARRA DE SYNC (misma posición que /clientes: bajo el header) ── */}
+      <div className="flex justify-end pt-5 pb-3">
+        <SyncButton lastSync={lastSync} />
+      </div>
+
       {/* Hero */}
       <header className="mb-5">
         <div className="flex items-center gap-2.5">
@@ -46,11 +51,6 @@ export function AgendaClient({
               Próximos {days.length} días · {totalSemana} reservas
             </p>
           </div>
-        </div>
-
-        {/* Sincronización FitTune → app (row propio para que el panel use todo el ancho) */}
-        <div className="mt-3 flex justify-end">
-          <SyncButton lastSync={lastSync} />
         </div>
       </header>
 

@@ -117,8 +117,13 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
       <AppHeader />
 
       <main className="mx-auto max-w-2xl px-4 sm:px-6 pb-24">
+        {/* ── BARRA DE SYNC (misma posición que /agenda: bajo el header) ── */}
+        <div className="flex justify-end pt-5 pb-3">
+          <SyncButton lastSync={lastSync} />
+        </div>
+
         {/* ── HERO ───────────────────────────────────────────────── */}
-        <section className="pt-7 pb-4 animate-fade-slide-in">
+        <section className="pb-4 animate-fade-slide-in">
           <p className="text-[13px] font-semibold text-muted-foreground tracking-wide uppercase mb-1">
             Clientes
           </p>
@@ -131,11 +136,6 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
             <MiniStat icon={Sparkles}      label={`${counts.activo} con paquete`}     tone="primary" />
             <MiniStat icon={AlertTriangle} label={`${counts.vence_pronto} vencen pronto`} tone="warning" />
             <MiniStat icon={UsersIcon}     label={`${counts.sin_paquete} sin paquete`}    tone="muted" />
-          </div>
-
-          {/* Sincronización FitTune → app */}
-          <div className="mt-4 flex justify-end">
-            <SyncButton lastSync={lastSync} />
           </div>
         </section>
 
