@@ -64,10 +64,13 @@ export async function runClientsSync(
   console.log(`[sync:clients] sync_run creado runId=${runId}`);
 
   try {
-    // Rango de fecha del reporte: "Hoy" por default (Mel sincroniza justo
-    // después de dar de alta a alguien). Override opcional con FITUNE_SYNC_RANGE.
+    // Rango de fecha del reporte: "30 días anteriores" por default. Si Fátima no
+    // corre el sync a diario, con "Hoy" se perderían los clientes de los días sin
+    // sync; 30 días asegura que siempre aparezcan los recientes. El upsert es
+    // no-destructivo, así que re-ver los mismos 30 días no duplica (caen en
+    // skipped). Override opcional con FITUNE_SYNC_RANGE.
     // (La carga histórica completa se hizo una vez por CSV import, no por aquí.)
-    const range = process.env.FITUNE_SYNC_RANGE ?? "Hoy";
+    const range = process.env.FITUNE_SYNC_RANGE ?? "30 días anteriores";
 
     console.log(`[sync:clients] (${trigger}) descargando CSV de FitTune (rango="${range}")...`);
     // Deadline interno: si el reporte de Metabase tarda demasiado, abortamos
