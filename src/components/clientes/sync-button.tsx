@@ -65,6 +65,14 @@ function loadPersistedResult(): SyncResult | null {
   }
 }
 
+// Evento in-page para avisar a CUALQUIER instancia montada de SyncButton que el
+// resultado persistido cambió. Necesario porque los server actions del sync
+// llaman revalidatePath() a mitad de la corrida, lo que REMONTA el SyncButton:
+// el onClick original queda en la instancia vieja (desmontada) y su setResult se
+// pierde. Con este evento, la instancia viva se entera y refleja el último
+// resultado sin depender de ese closure.
+const SYNC_RESULT_EVENT = "force-sync-result";
+
 function persistResult(r: SyncResult | null): void {
   if (typeof window === "undefined") return;
   try {
@@ -72,6 +80,11 @@ function persistResult(r: SyncResult | null): void {
     else window.localStorage.removeItem(SYNC_RESULT_KEY);
   } catch {
     // localStorage lleno / bloqueado — no es crítico.
+  }
+  try {
+    window.dispatchEvent(new CustomEvent(SYNC_RESULT_EVENT));
+  } catch {
+    // entornos sin CustomEvent — no es crítico.
   }
 }
 
@@ -84,16 +97,27 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const [result, setResult] = useState<SyncResult | null>(null);
   const running = busy || isPending;
 
-  // Al montar (incluye cambios de página), recuperar el último panel guardado.
+  // Reflejar SIEMPRE el último resultado persistido: al montar (cambios de
+  // página), cuando otra instancia lo guarda a mitad del sync (evento in-page
+  // disparado por persistResult tras un revalidatePath/remonte), y cuando otra
+  // pestaña lo cambia (evento 'storage'). Así el panel se actualiza en sitio sin
+  // tener que cambiar de página.
   useEffect(() => {
-    const persisted = loadPersistedResult();
-    if (persisted) setResult(persisted);
+    const apply = () => setResult(loadPersistedResult());
+    apply(); // lectura inicial al montar
+    window.addEventListener(SYNC_RESULT_EVENT, apply);
+    window.addEventListener("storage", apply);
+    return () => {
+      window.removeEventListener(SYNC_RESULT_EVENT, apply);
+      window.removeEventListener("storage", apply);
+    };
   }, []);
 
   async function onClick() {
     if (running) return;
     setBusy(true);
-    setResult(null);
+    // No limpiamos el panel viejo aquí: se queda visible (con el toast de
+    // progreso) y lo reemplaza el resultado nuevo vía persistResult al terminar.
     const toastId = toast.loading("Sincronizando clientes…");
     try {
       // Tres requests separados (cada uno en su propia función de Vercel, 60s).

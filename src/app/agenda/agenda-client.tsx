@@ -34,20 +34,22 @@ export function AgendaClient({
       <main className="container mx-auto max-w-2xl px-4 pb-24 pt-6 sm:px-6">
       {/* Hero */}
       <header className="mb-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-              <CalendarDays className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-[22px] font-bold leading-tight tracking-tight text-foreground">
-                Agenda
-              </h1>
-              <p className="text-[12.5px] text-muted-foreground">
-                Próximos {days.length} días · {totalSemana} reservas
-              </p>
-            </div>
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+            <CalendarDays className="h-5 w-5" />
           </div>
+          <div>
+            <h1 className="text-[22px] font-bold leading-tight tracking-tight text-foreground">
+              Agenda
+            </h1>
+            <p className="text-[12.5px] text-muted-foreground">
+              Próximos {days.length} días · {totalSemana} reservas
+            </p>
+          </div>
+        </div>
+
+        {/* Sincronización FitTune → app (row propio para que el panel use todo el ancho) */}
+        <div className="mt-3 flex justify-end">
           <SyncButton lastSync={lastSync} />
         </div>
       </header>

@@ -87,6 +87,13 @@
 
 @layer base {
   * { @apply border-border; }
+  /* Reservar SIEMPRE el ancho del scrollbar para que el contenido centrado
+     (mx-auto) no salte horizontalmente al cambiar entre páginas con y sin
+     scroll vertical (ej. Bandeja con lista corta vs. Clientes/Agenda largas).
+     En iOS los scrollbars son overlay, así que ahí es no-op. */
+  html {
+    scrollbar-gutter: stable;
+  }
   body {
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;

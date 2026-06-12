@@ -53,7 +53,7 @@ function tieneCreditosDisponibles(c: ClienteListItem): boolean {
 
 export function ClientesClient({ initialClientes, lastSync }: Props) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("activo");
+  const [filter, setFilter] = useState<Filter>("con_creditos");
   const [sort, setSort] = useState<Sort>("reciente");
 
   // Counts por categoría — siempre sobre la lista completa (no afectados por search).
