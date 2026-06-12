@@ -9,7 +9,7 @@
  *     nuevo, que se queda hasta que lo cierres (a veces los toasts no se ven).
  */
 
-import { useState, useTransition, useEffect } from "react";
+import { useState, useTransition, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw, X, Check, AlertTriangle, Users, CreditCard, CalendarDays, Coins } from "lucide-react";
 import { toast } from "sonner";
@@ -96,7 +96,32 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const [local, setLocal] = useState<{ status: "success" | "error"; at: number } | null>(null);
   // Resultado detallado de la última corrida, para el panel fijo.
   const [result, setResult] = useState<SyncResult | null>(null);
+  // Barra de progreso del sync (reemplaza el toast "Sincronizando…").
+  //  - `progress` null = no hay sync corriendo (barra oculta).
+  //  - `phase` = etiqueta del paso actual.
+  //  - `softCapRef` = tope hacia el que el "trickle" sube la barra entre señales
+  //    reales, para que nunca se vea congelada (estilo NProgress).
+  const [progress, setProgress] = useState<number | null>(null);
+  const [phase, setPhase] = useState<string>("");
+  const softCapRef = useRef(0);
   const running = busy || isPending;
+
+  // Trickle: mientras hay sync, sube la barra poco a poco hacia el softCap del
+  // paso actual. Las señales reales (cambio de fase, créditos restantes) la
+  // empujan por encima; entre señales, esto la mantiene viva.
+  const active = progress !== null;
+  useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => {
+      setProgress((p) => {
+        if (p === null) return p;
+        const cap = softCapRef.current;
+        if (p >= cap) return p;
+        return Math.min(cap, p + Math.max(0.15, (cap - p) * 0.05));
+      });
+    }, 350);
+    return () => clearInterval(id);
+  }, [active]);
 
   // Reflejar SIEMPRE el último resultado persistido: al montar (cambios de
   // página), cuando otra instancia lo guarda a mitad del sync (evento in-page
@@ -117,9 +142,14 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   async function onClick() {
     if (running) return;
     setBusy(true);
-    // No limpiamos el panel viejo aquí: se queda visible (con el toast de
-    // progreso) y lo reemplaza el resultado nuevo vía persistResult al terminar.
-    const toastId = toast.loading("Sincronizando clientes…");
+    // No limpiamos el panel viejo aquí: se queda visible y lo reemplaza el
+    // resultado nuevo vía persistResult al terminar.
+    // Sube la barra a un "floor" mínimo (las señales reales la empujan; el
+    // trickle la sube hacia softCapRef entre señales).
+    const bump = (floor: number) => setProgress((p) => Math.max(p ?? 0, floor));
+    setPhase("Sincronizando clientes…");
+    softCapRef.current = 15;
+    setProgress(4);
     try {
       // Tres requests separados (cada uno en su propia función de Vercel, 60s).
       let c: SyncRunSummary | null = null;
@@ -128,21 +158,27 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       } catch {
         c = null;
       }
-      toast.loading("Sincronizando membresías…", { id: toastId });
+      setPhase("Sincronizando membresías…");
+      softCapRef.current = 27;
+      bump(17);
       let m: MembershipsSyncRunSummary | null = null;
       try {
         m = await syncMembershipsStep();
       } catch {
         m = null;
       }
-      toast.loading("Sincronizando reservas…", { id: toastId });
+      setPhase("Sincronizando reservas…");
+      softCapRef.current = 38;
+      bump(29);
       let r: ReservationsSyncRunSummary | null = null;
       try {
         r = await syncReservationsStep();
       } catch {
         r = null;
       }
-      toast.loading("Actualizando créditos…", { id: toastId });
+      setPhase("Actualizando créditos…");
+      softCapRef.current = 48;
+      bump(40);
       const cr: CreditsSyncRunSummary = await syncCreditsStep(c, m, r);
       // `since` de la ronda lo genera el servidor (lo regresa el paso 4); todas
       // las continuaciones lo reusan, así se refresca a TODOS y el bucle termina
@@ -155,15 +191,26 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       let crTotal = { ok: cr.ok, updated: cr.updated, newNames: [...cr.newNames] };
       let last = cr;
       let guard = 0;
+      // Progreso de créditos por contador real: R0 = pendientes tras el 1er
+      // batch; la barra va de 40% a 96% conforme `remaining` baja a 0.
+      const R0 = cr.remaining;
+      const creditsProg = (remaining: number) =>
+        !R0 || R0 <= 0
+          ? 96
+          : 40 + 56 * Math.min(1, Math.max(0, (R0 - remaining) / R0));
+      softCapRef.current = creditsProg(cr.remaining);
+      bump(creditsProg(cr.remaining));
       while (last.ok && last.remaining > 0 && guard < 12) {
         guard++;
-        toast.loading(`Actualizando créditos… faltan ${last.remaining}`, { id: toastId });
+        setPhase(`Actualizando créditos… faltan ${last.remaining}`);
         last = await syncCreditsContinue(roundSince);
         crTotal = {
           ok: crTotal.ok && last.ok,
           updated: crTotal.updated + last.updated,
           newNames: [...crTotal.newNames, ...last.newNames].slice(0, 60),
         };
+        softCapRef.current = creditsProg(last.remaining);
+        bump(creditsProg(last.remaining));
       }
       // Resumen agregado de créditos para el panel/toasts.
       const crAgg: CreditsSyncRunSummary = {
@@ -188,49 +235,31 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
       setResult(newResult);
       persistResult(newResult);
 
-      const cOk = c?.ok ?? false;
-      const mOk = m?.ok ?? false;
-      const rOk = r?.ok ?? false;
-      const anyOk = cOk || mOk || rOk || crAgg.ok;
+      const anyOk = (c?.ok ?? false) || (m?.ok ?? false) || (r?.ok ?? false) || crAgg.ok;
       if (anyOk) {
-        const cChanged = (c?.inserted || 0) + (c?.updated || 0);
-        const mChanged = (m?.inserted || 0) + (m?.updated || 0);
-        const rChanged = (r?.inserted || 0) + (r?.updated || 0);
-        const crChanged = crAgg.updated || 0;
-        let msg: string;
-        if (cChanged === 0 && mChanged === 0 && rChanged === 0 && crChanged === 0) {
-          msg = "Al día · sin cambios nuevos";
-        } else {
-          const parts: string[] = [];
-          if (cChanged) parts.push(`${c?.inserted ?? 0} clientes`);
-          if (mChanged) parts.push(`${m?.inserted ?? 0} membresías`);
-          if (rChanged) parts.push(`${r?.inserted ?? 0} reservas`);
-          if (crChanged) parts.push(`${crChanged} créditos`);
-          msg = `Listo · ${parts.join(" · ") || "actualizado"}`;
-        }
-        const failed: string[] = [];
-        if (!cOk) failed.push("clientes");
-        if (!mOk) failed.push("membresías");
-        if (!rOk) failed.push("reservas");
-        if (!crAgg.ok) failed.push("créditos");
-        if (failed.length) {
-          toast.warning(`${msg} · ojo: falló ${failed.join(" y ")}`, { id: toastId, duration: 9000 });
-        } else {
-          toast.success(msg, { id: toastId });
-        }
         setLocal({ status: "success", at: Date.now() });
       } else {
-        toast.error(c?.error ?? m?.error ?? r?.error ?? crAgg.error ?? "No se pudo sincronizar", {
-          id: toastId,
-          duration: 9000,
-        });
+        // Solo los errores siguen como toast; el resto del feedback es la barra
+        // + el panel de resultados (que muestra el desglose por parte).
+        toast.error(
+          c?.error ?? m?.error ?? r?.error ?? crAgg.error ?? "No se pudo sincronizar",
+          { duration: 9000 }
+        );
         setLocal({ status: "error", at: Date.now() });
       }
+      // Completar la barra al 100%.
+      setPhase("");
+      softCapRef.current = 100;
+      setProgress(100);
     } catch {
-      toast.error("Error inesperado en la sincronización", { id: toastId });
+      toast.error("Error inesperado en la sincronización");
       setLocal({ status: "error", at: Date.now() });
+      softCapRef.current = 100;
+      setProgress(100);
     } finally {
       setBusy(false);
+      // Dejar ver el 100% un instante y luego ocultar la barra.
+      setTimeout(() => setProgress(null), 700);
       startTransition(() => router.refresh());
     }
   }
@@ -290,6 +319,26 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
           {running ? "Sincronizando…" : "Sincronizar"}
         </button>
       </div>
+
+      {/* Barra de progreso del sync (reemplaza el toast "Sincronizando…"). */}
+      {progress !== null && (
+        <div className="w-full" aria-live="polite">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="truncate text-[11.5px] font-medium text-muted-foreground">
+              {phase || "Casi listo…"}
+            </span>
+            <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">
+              {Math.round(progress)}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-500 ease-out"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {result && (
         <SyncResultPanel
