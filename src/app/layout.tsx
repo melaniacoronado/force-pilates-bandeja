@@ -78,14 +78,32 @@ export default function RootLayout({
         <BottomNav />
         <Toaster
           position="bottom-center"
-          richColors
-          closeButton
           duration={6000}
+          gap={10}
           // Sube el toast por encima de la barra de navegación fija (respeta el
           // safe-area del iPhone) para que no quede tapado.
           offset={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 84px)" }}
           mobileOffset={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 84px)" }}
-          toastOptions={{ style: { fontSize: "14px" } }}
+          // Toast a la medida del look & feel de Force: tarjeta translúcida con
+          // blur, borde sutil y esquinas suaves — en lugar del blanco default de
+          // sonner. Sin richColors (no fondos verdes/rojos duros) ni closeButton
+          // (la X se sentía clunky); los toasts se autocierran y los íconos de
+          // tipo (spinner / check / error) ya comunican el estado.
+          toastOptions={{
+            style: {
+              background: "hsl(var(--card) / 0.92)",
+              color: "hsl(var(--foreground))",
+              border: "1px solid hsl(var(--border) / 0.6)",
+              borderRadius: "14px",
+              backdropFilter: "blur(16px)",
+              WebkitBackdropFilter: "blur(16px)",
+              boxShadow:
+                "0 10px 34px -14px hsl(var(--foreground) / 0.30), 0 1px 0 0 hsl(var(--background) / 0.5) inset",
+              fontSize: "13.5px",
+              fontWeight: 500,
+              padding: "11px 15px",
+            },
+          }}
         />
       </body>
     </html>

@@ -73,13 +73,29 @@ export async function syncCreditsStep(
   // `since` se genera en el SERVIDOR (no en el navegador) para que coincida con
   // el reloj de `credits_synced_at` — evita que un desfase de relojes deje el
   // auto-encadenado en bucle. Se devuelve para que las continuaciones lo reusen.
+  // NO mandamos el push aquí: el botón lo dispara con notifySyncFinished cuando
+  // el bucle de continuaciones de créditos terminó de verdad (remaining=0), para
+  // que el aviso "Sincronización terminada" llegue al final-final, no a medias.
   const since = new Date().toISOString();
   const credits = await runCreditsSync("manual", { notify: false, since });
   if (credits.ok) revalidatePath("/clientes");
+  return { ...credits, roundSince: since };
+}
+
+/**
+ * Push combinado de "sincronización terminada". El botón la llama UNA vez, al
+ * cerrar el bucle de créditos, con los resúmenes ya agregados (créditos = suma
+ * de todas las continuaciones). Va a todos (Fátima + admin), con o sin cambios.
+ */
+export async function notifySyncFinished(
+  clients: SyncRunSummary | null,
+  memberships: MembershipsSyncRunSummary | null,
+  reservations: ReservationsSyncRunSummary | null,
+  credits: CreditsSyncRunSummary | null
+): Promise<void> {
   await sendCombinedPush(clients, memberships, reservations, credits).catch(
     () => undefined
   );
-  return { ...credits, roundSince: since };
 }
 
 /**
@@ -128,8 +144,10 @@ async function sendCombinedPush(
     crChanged === 0 &&
     failed.length === 0
   ) {
-    await sendPushToAdmins({
-      title: "✅ Sincronizado",
+    // Antes esto iba solo a admin. Ahora va a TODOS para avisar que la sync
+    // terminó aunque no haya cambios nuevos.
+    await sendPushToFatima({
+      title: "✅ Sincronización terminada",
       body: "Sin cambios nuevos — ya estás al día.",
     });
     return;

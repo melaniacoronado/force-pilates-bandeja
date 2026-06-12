@@ -21,6 +21,7 @@ import {
   syncReservationsStep,
   syncCreditsStep,
   syncCreditsContinue,
+  notifySyncFinished,
 } from "@/app/clientes/sync-actions";
 import type { SyncRunSummary } from "@/lib/fitune/run-clients-sync";
 import type { MembershipsSyncRunSummary } from "@/lib/fitune/run-memberships-sync";
@@ -172,6 +173,10 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         newNames: crTotal.newNames,
         remaining: last.remaining,
       };
+
+      // Push "sincronización terminada" al FINAL del bucle (no a medias). Va a
+      // todos, con o sin cambios. No bloquea el flujo si falla.
+      await notifySyncFinished(c, m, r, crAgg).catch(() => undefined);
 
       const newResult: SyncResult = {
         at: Date.now(),
