@@ -284,20 +284,31 @@ export async function syncReservationsFromCsv(
     return byN ?? null; // null si no existe o es ambiguo
   }
 
-  // Cuáles ya existen (para contar inserted vs updated).
-  const existingIds = new Set<string>();
+  // Traemos las reservas existentes CON sus campos comparables, para distinguir
+  // "actualizada de verdad" (cambió algún campo) de "ya estaba igual" (re-upsert
+  // sin cambios reales). Sin esto, cada corrida marcaba TODAS las existentes como
+  // "actualizadas" solo porque se re-escriben (y se pisa synced_at) — puro ruido.
+  const COMPARE_KEYS = [
+    "client_id", "cliente_nombre", "correo", "fecha", "hora",
+    "clase", "clase_raw", "estado", "asistencia", "origen", "espacios",
+  ] as const;
+  type CompareRec = Record<(typeof COMPARE_KEYS)[number], unknown>;
+
+  const existingById = new Map<string, CompareRec>();
   {
     const ids = rows.map((r) => r.bookingId);
+    const selectCols = ["fitune_booking_id", ...COMPARE_KEYS].join(", ");
     for (let i = 0; i < ids.length; i += 1000) {
       const chunk = ids.slice(i, i + 1000);
       const { data } = await supabase
         .from("reservations")
-        .select("fitune_booking_id")
+        .select(selectCols)
         .in("fitune_booking_id", chunk);
-      for (const row of data ?? [])
-        existingIds.add((row as { fitune_booking_id: string }).fitune_booking_id);
+      for (const row of (data ?? []) as unknown as Record<string, unknown>[])
+        existingById.set(String(row.fitune_booking_id), row as CompareRec);
     }
   }
+  const existingIds = new Set(existingById.keys());
 
   const nowIso = new Date().toISOString();
   const records = rows.map((r) => ({
@@ -338,7 +349,19 @@ export async function syncReservationsFromCsv(
 
   const nuevas = rows.filter((r) => !existingIds.has(r.bookingId));
   const inserted = nuevas.length;
-  const updated = upsertOk - inserted < 0 ? 0 : upsertOk - inserted;
+
+  // "Actualizada de verdad" = ya existía y al menos un campo comparable cambió.
+  // Las que ya estaban idénticas NO cuentan (caen en "sin cambios") — esto quita
+  // el ruido de ver "N actualizadas" en cada sync aunque nada haya cambiado.
+  const norm = (v: unknown) => (v == null ? "" : String(v));
+  let updated = 0;
+  for (const rec of records) {
+    const prev = existingById.get(rec.fitune_booking_id);
+    if (!prev) continue; // es nueva → ya contada en inserted
+    const recAny = rec as Record<string, unknown>;
+    const changed = COMPARE_KEYS.some((k) => norm(recAny[k]) !== norm(prev[k]));
+    if (changed) updated++;
+  }
   const active = rows.filter(
     (r) => (r.estado ?? "").toLowerCase().startsWith("reserv")
   ).length;
