@@ -221,12 +221,21 @@ export interface AgendaPerson {
   origen: string | null; // Wellhub / Totalpass / Webapp
 }
 
+/** Coach del roster (dato propio de la app, no viene de FitTune). */
+export interface Coach {
+  id: string;
+  nombre: string;
+  activo: boolean;
+}
+
 /** Un horario (slot) dentro de un día, con su ocupación. */
 export interface AgendaSlot {
   hora: string; // "HH:mm"
   reservados: number; // reservas activas (no canceladas)
   capacidad: number;
   personas: AgendaPerson[]; // incluye canceladas (marcadas)
+  coachId: string | null; // coach asignada a este slot (null = sin asignar)
+  coachNombre: string | null; // nombre de la coach (para pintar sin re-lookup)
 }
 
 /** Un día de la agenda con su clase fija y sus slots. */

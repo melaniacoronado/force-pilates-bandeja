@@ -1,31 +1,76 @@
 "use client";
 
 /**
- * Agenda de clases — vista vertical mobile-first (próximos 7 días).
+ * Agenda de clases — vista vertical mobile-first (próximos 14 días + pasadas).
  * Cada día muestra su clase fija y los slots con ocupación (reservas/capacidad),
  * barra de "lleno" y, al tocar un slot, la lista de nombres.
  *
- * Los datos vienen del sync de reservas de FitTune (tabla `reservations`).
+ * Los datos de reservas vienen del sync de FitTune (tabla `reservations`).
+ * El COACH de cada horario es dato propio de la app (tablas `coaches` /
+ * `slot_coaches`): se asigna por slot (fecha+hora) desde un dropdown y se
+ * administra el roster con el botón "Coaches". Ver actions.ts y la migración
+ * 20260613_class_coaches.sql.
  */
 
-import { useMemo, useState } from "react";
-import { CalendarDays, Check, ChevronDown, History, Users2 } from "lucide-react";
+import { useEffect, useMemo, useState, useTransition } from "react";
+import {
+  CalendarDays,
+  Check,
+  ChevronDown,
+  GraduationCap,
+  History,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  Users2,
+} from "lucide-react";
+import { toast } from "sonner";
 import { SyncButton, type LastSyncInfo } from "@/components/clientes/sync-button";
-import type { AgendaDay, AgendaSlot } from "@/lib/types";
+import type { AgendaDay, AgendaSlot, Coach } from "@/lib/types";
 import { AppHeader } from "@/components/app-header";
 import { originLabel } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import {
+  setSlotCoach,
+  createCoach,
+  renameCoach,
+  archiveCoach,
+} from "./actions";
+
+/** Override local de la coach de un slot (feedback inmediato sin esperar refetch). */
+type CoachValue = { id: string | null; nombre: string | null };
 
 export function AgendaClient({
   days,
   pastDays = [],
   lastSync,
+  coaches: initialCoaches,
 }: {
   days: AgendaDay[];
   pastDays?: AgendaDay[];
   lastSync: LastSyncInfo | null;
+  coaches: Coach[];
 }) {
   const [showPast, setShowPast] = useState(false);
+  const [managerOpen, setManagerOpen] = useState(false);
+
+  // Roster local (el modal lo edita y se refleja al instante en los dropdowns).
+  const [coaches, setCoaches] = useState<Coach[]>(initialCoaches);
+  useEffect(() => setCoaches(initialCoaches), [initialCoaches]);
+
+  // Overrides de asignación por `${fecha}|${hora}` — optimista sobre el server.
+  const [overrides, setOverrides] = useState<Record<string, CoachValue>>({});
+  const setOverride = (key: string, val: CoachValue) =>
+    setOverrides((prev) => ({ ...prev, [key]: val }));
+
   const totalSemana = useMemo(
     () => days.reduce((acc, d) => acc + d.totalReservados, 0),
     [days]
@@ -35,75 +80,116 @@ export function AgendaClient({
     <div className="min-h-screen bg-background">
       <AppHeader />
       <main className="container mx-auto max-w-2xl px-4 pb-24 sm:px-6">
-      {/* ── BARRA DE SYNC (misma posición que /clientes: bajo el header) ── */}
-      <div className="flex justify-end pt-5 pb-3">
-        <SyncButton lastSync={lastSync} />
-      </div>
-
-      {/* Hero */}
-      <header className="mb-5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-            <CalendarDays className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-[22px] font-bold leading-tight tracking-tight text-foreground">
-              Agenda
-            </h1>
-            <p className="text-[12.5px] text-muted-foreground">
-              Próximos {days.length} días · {totalSemana} reservas
-            </p>
-          </div>
+        {/* ── BARRA DE SYNC (misma posición que /clientes: bajo el header) ── */}
+        <div className="flex justify-end pt-5 pb-3">
+          <SyncButton lastSync={lastSync} />
         </div>
-      </header>
 
-      <div className="space-y-3">
-        {days.map((day) => (
-          <DayCard key={day.fecha} day={day} />
-        ))}
-      </div>
-
-      {/* ── Reservas pasadas (colapsable, solo días con reservas) ── */}
-      {pastDays.length > 0 && (
-        <div className="mt-6">
-          <button
-            type="button"
-            onClick={() => setShowPast((v) => !v)}
-            className="flex w-full items-center gap-2.5 rounded-2xl border border-border/70 bg-card px-4 py-3 text-left transition-colors hover:bg-muted/40"
-            aria-expanded={showPast}
-          >
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              <History className="h-4 w-4" />
+        {/* Hero */}
+        <header className="mb-5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <CalendarDays className="h-5 w-5" />
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-[14px] font-semibold text-foreground">Reservas pasadas</p>
-              <p className="text-[12px] text-muted-foreground">
-                {pastDays.length} {pastDays.length === 1 ? "día" : "días"} con reservas
+            <div>
+              <h1 className="text-[22px] font-bold leading-tight tracking-tight text-foreground">
+                Agenda
+              </h1>
+              <p className="text-[12.5px] text-muted-foreground">
+                Próximos {days.length} días · {totalSemana} reservas
               </p>
             </div>
-            <ChevronDown
-              className={cn(
-                "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
-                showPast && "rotate-180"
-              )}
-            />
-          </button>
+          </div>
 
-          {showPast && (
-            <div className="mt-3 space-y-3">
-              {pastDays.map((day) => (
-                <DayCard key={day.fecha} day={day} past />
-              ))}
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => setManagerOpen(true)}
+            className="flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-[12.5px] font-semibold text-foreground/80 transition-colors hover:bg-muted/50"
+          >
+            <GraduationCap className="h-3.5 w-3.5 text-primary" />
+            Coaches
+          </button>
+        </header>
+
+        <div className="space-y-3">
+          {days.map((day) => (
+            <DayCard
+              key={day.fecha}
+              day={day}
+              coaches={coaches}
+              overrides={overrides}
+              setOverride={setOverride}
+            />
+          ))}
         </div>
-      )}
+
+        {/* ── Reservas pasadas (colapsable, solo días con reservas) ── */}
+        {pastDays.length > 0 && (
+          <div className="mt-6">
+            <button
+              type="button"
+              onClick={() => setShowPast((v) => !v)}
+              className="flex w-full items-center gap-2.5 rounded-2xl border border-border/70 bg-card px-4 py-3 text-left transition-colors hover:bg-muted/40"
+              aria-expanded={showPast}
+            >
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+                <History className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] font-semibold text-foreground">Reservas pasadas</p>
+                <p className="text-[12px] text-muted-foreground">
+                  {pastDays.length} {pastDays.length === 1 ? "día" : "días"} con reservas
+                </p>
+              </div>
+              <ChevronDown
+                className={cn(
+                  "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                  showPast && "rotate-180"
+                )}
+              />
+            </button>
+
+            {showPast && (
+              <div className="mt-3 space-y-3">
+                {pastDays.map((day) => (
+                  <DayCard
+                    key={day.fecha}
+                    day={day}
+                    coaches={coaches}
+                    overrides={overrides}
+                    setOverride={setOverride}
+                    past
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </main>
+
+      <CoachesManager
+        open={managerOpen}
+        onOpenChange={setManagerOpen}
+        coaches={coaches}
+        setCoaches={setCoaches}
+      />
     </div>
   );
 }
 
-function DayCard({ day, past = false }: { day: AgendaDay; past?: boolean }) {
+function DayCard({
+  day,
+  coaches,
+  overrides,
+  setOverride,
+  past = false,
+}: {
+  day: AgendaDay;
+  coaches: Coach[];
+  overrides: Record<string, CoachValue>;
+  setOverride: (key: string, val: CoachValue) => void;
+  past?: boolean;
+}) {
   const isToday = day.diaLabel === "Hoy" && !past;
   return (
     <section
@@ -165,7 +251,13 @@ function DayCard({ day, past = false }: { day: AgendaDay; past?: boolean }) {
               return (
                 <div key={slot.hora}>
                   {showBreak && <BreakDivider />}
-                  <SlotRow slot={slot} fecha={day.fecha} />
+                  <SlotRow
+                    slot={slot}
+                    fecha={day.fecha}
+                    coaches={coaches}
+                    overrides={overrides}
+                    setOverride={setOverride}
+                  />
                 </div>
               );
             })
@@ -198,7 +290,19 @@ function fillTone(reservados: number, capacidad: number) {
   return { bar: "bg-primary", text: "text-primary", label: "" };
 }
 
-function SlotRow({ slot, fecha }: { slot: AgendaSlot; fecha: string }) {
+function SlotRow({
+  slot,
+  fecha,
+  coaches,
+  overrides,
+  setOverride,
+}: {
+  slot: AgendaSlot;
+  fecha: string;
+  coaches: Coach[];
+  overrides: Record<string, CoachValue>;
+  setOverride: (key: string, val: CoachValue) => void;
+}) {
   const [open, setOpen] = useState(false);
   const tone = fillTone(slot.reservados, slot.capacidad);
   const pct = Math.min(100, Math.round((slot.reservados / Math.max(1, slot.capacidad)) * 100));
@@ -252,6 +356,17 @@ function SlotRow({ slot, fecha }: { slot: AgendaSlot; fecha: string }) {
         />
       </button>
 
+      {/* Coach del slot (dropdown editable) */}
+      <div className="pb-2 pl-12">
+        <CoachSelect
+          fecha={fecha}
+          hora={slot.hora}
+          coaches={coaches}
+          value={overrides[`${fecha}|${slot.hora}`] ?? { id: slot.coachId, nombre: slot.coachNombre }}
+          onAssigned={(val) => setOverride(`${fecha}|${slot.hora}`, val)}
+        />
+      </div>
+
       {/* Lista de nombres */}
       {open && hasPeople && (
         <ul className="mb-2.5 ml-12 space-y-1 border-l border-border/60 pl-3">
@@ -296,5 +411,268 @@ function SlotRow({ slot, fecha }: { slot: AgendaSlot; fecha: string }) {
         </ul>
       )}
     </div>
+  );
+}
+
+/**
+ * Dropdown (select nativo, robusto en iOS PWA) para asignar la coach de un slot.
+ * Optimista: pinta el cambio al instante y revierte con toast si el server falla.
+ */
+function CoachSelect({
+  fecha,
+  hora,
+  coaches,
+  value,
+  onAssigned,
+}: {
+  fecha: string;
+  hora: string;
+  coaches: Coach[];
+  value: CoachValue;
+  onAssigned: (val: CoachValue) => void;
+}) {
+  const [pending, startTransition] = useTransition();
+  const assigned = value.id !== null;
+
+  // Si la coach asignada está archivada (no está en el roster activo), la
+  // agregamos como opción extra para que el nombre siga apareciendo.
+  const options = useMemo(() => {
+    const list = [...coaches];
+    if (value.id && !list.some((c) => c.id === value.id)) {
+      list.push({ id: value.id, nombre: value.nombre ?? "—", activo: false });
+    }
+    return list;
+  }, [coaches, value.id, value.nombre]);
+
+  function handleChange(nextId: string) {
+    const id = nextId || null;
+    const prev = value;
+    const nombre = id ? options.find((c) => c.id === id)?.nombre ?? null : null;
+    onAssigned({ id, nombre }); // optimista
+    startTransition(async () => {
+      const res = await setSlotCoach(fecha, hora, id);
+      if (!res.ok) {
+        onAssigned(prev); // revertir
+        toast.error(res.error ?? "No se pudo guardar la coach.");
+      }
+    });
+  }
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <GraduationCap
+        className={cn(
+          "h-3.5 w-3.5 shrink-0",
+          assigned ? "text-primary" : "text-muted-foreground/60"
+        )}
+      />
+      <div className="relative inline-flex items-center">
+        <select
+          value={value.id ?? ""}
+          disabled={pending}
+          onChange={(e) => handleChange(e.target.value)}
+          aria-label={`Coach de las ${hora}`}
+          className={cn(
+            "max-w-[180px] truncate rounded-full border py-1 pl-2.5 pr-6 text-[12px] font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60",
+            assigned
+              ? "border-primary/30 bg-primary/10 text-primary"
+              : "border-dashed border-border bg-transparent text-muted-foreground"
+          )}
+        >
+          <option value="">Asignar coach…</option>
+          {options.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nombre}
+              {c.activo === false ? " (archivada)" : ""}
+            </option>
+          ))}
+        </select>
+        {pending ? (
+          <Loader2 className="pointer-events-none absolute right-1.5 h-3 w-3 animate-spin text-current opacity-70" />
+        ) : (
+          <ChevronDown className="pointer-events-none absolute right-1.5 h-3 w-3 text-current opacity-60" />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Modal para administrar el roster: agregar, renombrar y archivar coaches.
+ * Edita el estado local `coaches` al instante (los dropdowns lo reflejan).
+ */
+function CoachesManager({
+  open,
+  onOpenChange,
+  coaches,
+  setCoaches,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  coaches: Coach[];
+  setCoaches: React.Dispatch<React.SetStateAction<Coach[]>>;
+}) {
+  const [nuevo, setNuevo] = useState("");
+  const [pending, startTransition] = useTransition();
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editNombre, setEditNombre] = useState("");
+
+  function handleAdd() {
+    const nombre = nuevo.trim();
+    if (!nombre) return;
+    startTransition(async () => {
+      const res = await createCoach(nombre);
+      if (!res.ok || !res.coach) {
+        toast.error(res.error ?? "No se pudo agregar.");
+        return;
+      }
+      setCoaches((prev) =>
+        prev.some((c) => c.id === res.coach!.id)
+          ? prev
+          : [...prev, res.coach!].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
+      );
+      setNuevo("");
+    });
+  }
+
+  function handleRename(id: string) {
+    const nombre = editNombre.trim();
+    if (!nombre) {
+      setEditId(null);
+      return;
+    }
+    startTransition(async () => {
+      const res = await renameCoach(id, nombre);
+      if (!res.ok) {
+        toast.error(res.error ?? "No se pudo renombrar.");
+        return;
+      }
+      setCoaches((prev) =>
+        prev
+          .map((c) => (c.id === id ? { ...c, nombre } : c))
+          .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
+      );
+      setEditId(null);
+    });
+  }
+
+  function handleArchive(id: string, nombre: string) {
+    if (!confirm(`¿Archivar a ${nombre}? Se quita del menú; las clases ya asignadas la conservan.`)) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await archiveCoach(id);
+      if (!res.ok) {
+        toast.error(res.error ?? "No se pudo archivar.");
+        return;
+      }
+      setCoaches((prev) => prev.filter((c) => c.id !== id));
+    });
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md gap-3 rounded-2xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-[17px]">
+            <GraduationCap className="h-4 w-4 text-primary" />
+            Coaches
+          </DialogTitle>
+          <DialogDescription className="text-[12.5px]">
+            Tu lista de coaches. Asígnalas a cada horario desde la agenda.
+          </DialogDescription>
+        </DialogHeader>
+
+        {/* Lista */}
+        <div className="max-h-[46vh] space-y-1.5 overflow-y-auto pr-1">
+          {coaches.length === 0 ? (
+            <p className="py-4 text-center text-[13px] text-muted-foreground">
+              Aún no tienes coaches. Agrega la primera abajo.
+            </p>
+          ) : (
+            coaches.map((c) => (
+              <div
+                key={c.id}
+                className="flex items-center gap-2 rounded-xl border border-border/70 bg-card px-3 py-2"
+              >
+                {editId === c.id ? (
+                  <>
+                    <input
+                      autoFocus
+                      value={editNombre}
+                      onChange={(e) => setEditNombre(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleRename(c.id);
+                        if (e.key === "Escape") setEditId(null);
+                      }}
+                      className="form-input flex-1 py-1.5 text-[13px]"
+                    />
+                    <button
+                      type="button"
+                      disabled={pending}
+                      onClick={() => handleRename(c.id)}
+                      className="shrink-0 rounded-lg bg-primary px-2.5 py-1.5 text-[12px] font-semibold text-primary-foreground disabled:opacity-60"
+                    >
+                      Guardar
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[12px] font-bold text-primary">
+                      {c.nombre.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-foreground">
+                      {c.nombre}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditId(c.id);
+                        setEditNombre(c.nombre);
+                      }}
+                      className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      aria-label={`Renombrar ${c.nombre}`}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pending}
+                      onClick={() => handleArchive(c.id, c.nombre)}
+                      className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-60"
+                      aria-label={`Archivar ${c.nombre}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Agregar */}
+        <div className="flex items-center gap-2 border-t border-border/60 pt-3">
+          <input
+            value={nuevo}
+            onChange={(e) => setNuevo(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleAdd();
+            }}
+            placeholder="Nombre de la coach…"
+            className="form-input flex-1"
+          />
+          <button
+            type="button"
+            disabled={pending || !nuevo.trim()}
+            onClick={handleAdd}
+            className="flex shrink-0 items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2.5 text-[13px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+          >
+            {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+            Agregar
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

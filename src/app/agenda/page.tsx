@@ -7,7 +7,7 @@ import {
   getCapacity,
   weekdayLabel,
 } from "@/lib/catalog";
-import type { AgendaDay, AgendaPerson, AgendaSlot } from "@/lib/types";
+import type { AgendaDay, AgendaPerson, AgendaSlot, Coach } from "@/lib/types";
 import { AgendaClient } from "./agenda-client";
 
 // Mismo combo que /clientes y /bandeja: data siempre fresca.
@@ -86,6 +86,39 @@ export default async function AgendaPage() {
     slots.get(r.hora)!.push(r);
   }
 
+  // ── Coaches (dato propio de la app, no de FitTune) ──────────────────────────
+  // Roster activo para los dropdowns + asignaciones del rango visible.
+  const [{ data: coachData }, { data: slotCoachData }] = await Promise.all([
+    supabase
+      .from("coaches")
+      .select("id, nombre, activo")
+      .eq("activo", true)
+      .order("nombre", { ascending: true }),
+    supabase
+      .from("slot_coaches")
+      .select("fecha, hora, coach_id, coaches(nombre)")
+      .gte("fecha", pastStart)
+      .lte("fecha", end),
+  ]);
+
+  const coaches = (coachData ?? []) as Coach[];
+
+  // (fecha|hora) → { coachId, coachNombre }. El nombre se trae del join para
+  // pintar sin re-lookup (incluye coaches archivadas en slots históricos).
+  const slotCoachMap = new Map<string, { id: string | null; nombre: string | null }>();
+  for (const r of (slotCoachData ?? []) as Array<{
+    fecha: string;
+    hora: string;
+    coach_id: string | null;
+    coaches: { nombre: string } | { nombre: string }[] | null;
+  }>) {
+    const c = Array.isArray(r.coaches) ? r.coaches[0] : r.coaches;
+    slotCoachMap.set(`${r.fecha}|${r.hora}`, {
+      id: r.coach_id,
+      nombre: c?.nombre ?? null,
+    });
+  }
+
   const isCancel = (s: string | null) => (s ?? "").toLowerCase().startsWith("cancel");
   const isAttended = (s: string | null) => (s ?? "").toLowerCase().startsWith("asist");
 
@@ -114,7 +147,15 @@ export default async function AgendaPage() {
           return a.nombre.localeCompare(b.nombre, "es");
         });
       const reservados = personas.filter((p) => !p.cancelada).length;
-      return { hora, reservados, capacidad: getCapacity(fecha, hora), personas };
+      const coach = slotCoachMap.get(`${fecha}|${hora}`);
+      return {
+        hora,
+        reservados,
+        capacidad: getCapacity(fecha, hora),
+        personas,
+        coachId: coach?.id ?? null,
+        coachNombre: coach?.nombre ?? null,
+      };
     });
 
     const totalReservados = slots.reduce((acc, s) => acc + s.reservados, 0);
@@ -169,5 +210,12 @@ export default async function AgendaPage() {
       }
     : null;
 
-  return <AgendaClient days={days} pastDays={pastDays} lastSync={lastSync} />;
+  return (
+    <AgendaClient
+      days={days}
+      pastDays={pastDays}
+      lastSync={lastSync}
+      coaches={coaches}
+    />
+  );
 }
