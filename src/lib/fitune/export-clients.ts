@@ -92,8 +92,25 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
     // El trigger del filtro en FitTune (Vue) es <a id="toggle-ranges">
     // (confirmado por Mel en DevTools). Está en el documento PRINCIPAL — el grid
     // sí vive en el iframe de Metabase, pero el filtro de fecha no.
-    let opened = false;
     const toggle = page.locator("#toggle-ranges");
+
+    // FitTune RECUERDA el filtro del reporte. Si el trigger ya muestra el rango
+    // deseado, no hace falta abrir el dropdown ni clickear nada (y evitamos el
+    // warning falso). Confirmado por Mel: la opción es exactamente "30 días
+    // anteriores" y persiste entre sesiones.
+    try {
+      const current = (await toggle.first().textContent({ timeout: 4_000 })) ?? "";
+      const norm = (s: string) =>
+        s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+      if (norm(current).includes(norm(label))) {
+        console.log(`[fitune:clients] filtro de fecha ya estaba en "${label}" (sin tocar)`);
+        return true;
+      }
+    } catch {
+      // si no se pudo leer el trigger, seguimos con el flujo normal de abrir+clickear
+    }
+
+    let opened = false;
     try {
       await toggle.first().waitFor({ state: "visible", timeout: 12_000 });
       await toggle.first().click({ timeout: 6_000 });
@@ -144,6 +161,20 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
           .replace(/\s+/g, " ")
           .trim();
       const t = norm(target);
+      // Matcheo TOLERANTE: el texto exacto del dropdown de FitTune var\u00eda ("30
+      // d\u00edas" vs "30 d\u00edas anteriores" vs "\u00daltimos 30 d\u00edas"), as\u00ed que adem\u00e1s del
+      // match exacto aceptamos por "clave suelta" = las 2 primeras palabras del
+      // target (ej. "30 dias"). As\u00ed pesca la opci\u00f3n aunque cambie el sufijo.
+      const loose = t.split(" ").slice(0, 2).join(" "); // ej. "30 dias", "semana anterior"
+      const matches = (raw: string): boolean => {
+        const o = norm(raw);
+        if (!o) return false;
+        if (o === t) return true;
+        if (o === loose) return true;
+        // "incluye" solo si la clave es espec\u00edfica (evita falsos positivos).
+        if (loose.length >= 4 && o.includes(loose)) return true;
+        return false;
+      };
       const els = Array.from(
         document.querySelectorAll(
           '[role="option"], [role="menuitem"], li, button, a, div'
@@ -151,12 +182,17 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
       ).filter((el) => {
         const he = el as HTMLElement;
         return (
-          norm(he.textContent || "") === t &&
           he.offsetParent !== null &&
-          (he.textContent || "").length < 40
+          (he.textContent || "").length < 40 &&
+          matches(he.textContent || "")
         );
       });
-      const target_el = els[els.length - 1] as HTMLElement | undefined;
+      // Preferir el match m\u00e1s corto (la opci\u00f3n "30 d\u00edas" sobre un contenedor que
+      // tambi\u00e9n incluya el texto), y entre iguales el \u00faltimo (el item real).
+      els.sort(
+        (a, b) => (a.textContent || "").length - (b.textContent || "").length
+      );
+      const target_el = els[0] as HTMLElement | undefined;
       if (target_el) {
         target_el.click();
         return true;
