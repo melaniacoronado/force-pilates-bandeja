@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { CalendarDays, Check, ChevronDown, Users2 } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, History, Users2 } from "lucide-react";
 import { SyncButton, type LastSyncInfo } from "@/components/clientes/sync-button";
 import type { AgendaDay, AgendaSlot } from "@/lib/types";
 import { AppHeader } from "@/components/app-header";
@@ -18,11 +18,14 @@ import { cn } from "@/lib/utils";
 
 export function AgendaClient({
   days,
+  pastDays = [],
   lastSync,
 }: {
   days: AgendaDay[];
+  pastDays?: AgendaDay[];
   lastSync: LastSyncInfo | null;
 }) {
+  const [showPast, setShowPast] = useState(false);
   const totalSemana = useMemo(
     () => days.reduce((acc, d) => acc + d.totalReservados, 0),
     [days]
@@ -59,18 +62,58 @@ export function AgendaClient({
           <DayCard key={day.fecha} day={day} />
         ))}
       </div>
+
+      {/* ── Reservas pasadas (colapsable, solo días con reservas) ── */}
+      {pastDays.length > 0 && (
+        <div className="mt-6">
+          <button
+            type="button"
+            onClick={() => setShowPast((v) => !v)}
+            className="flex w-full items-center gap-2.5 rounded-2xl border border-border/70 bg-card px-4 py-3 text-left transition-colors hover:bg-muted/40"
+            aria-expanded={showPast}
+          >
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+              <History className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[14px] font-semibold text-foreground">Reservas pasadas</p>
+              <p className="text-[12px] text-muted-foreground">
+                {pastDays.length} {pastDays.length === 1 ? "día" : "días"} con reservas
+              </p>
+            </div>
+            <ChevronDown
+              className={cn(
+                "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                showPast && "rotate-180"
+              )}
+            />
+          </button>
+
+          {showPast && (
+            <div className="mt-3 space-y-3">
+              {pastDays.map((day) => (
+                <DayCard key={day.fecha} day={day} past />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       </main>
     </div>
   );
 }
 
-function DayCard({ day }: { day: AgendaDay }) {
-  const isToday = day.diaLabel === "Hoy";
+function DayCard({ day, past = false }: { day: AgendaDay; past?: boolean }) {
+  const isToday = day.diaLabel === "Hoy" && !past;
   return (
     <section
       className={cn(
         "overflow-hidden rounded-2xl border bg-card",
-        isToday ? "border-primary/40 ring-1 ring-primary/20" : "border-border/70"
+        isToday
+          ? "border-primary/40 ring-1 ring-primary/20"
+          : past
+            ? "border-border/50 opacity-90"
+            : "border-border/70"
       )}
     >
       {/* Encabezado del día */}

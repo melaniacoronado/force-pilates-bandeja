@@ -19,6 +19,10 @@ export const maxDuration = 60;
 
 /** Cuántos días hacia adelante muestra la agenda (incluye hoy). */
 const DAYS = 14;
+/** Cuántos días hacia atrás traemos para "Reservas pasadas" (solo los que
+ *  tengan reservas se muestran). El sync trae 14 días futuros, que al pasar el
+ *  tiempo quedan como historial — por eso hay data pasada disponible. */
+const PAST_DAYS = 14;
 
 function addDaysISO(iso: string, days: number): string {
   const [y, m, d] = iso.split("-").map(Number);
@@ -50,11 +54,13 @@ export default async function AgendaPage() {
   const today = getMexicoToday();
   const end = addDaysISO(today, DAYS - 1);
   const tomorrow = addDaysISO(today, 1);
+  const yesterday = addDaysISO(today, -1);
+  const pastStart = addDaysISO(today, -PAST_DAYS);
 
   const { data, error } = await supabase
     .from("reservations")
     .select("cliente_nombre, fecha, hora, clase, estado, asistencia, origen, espacios")
-    .gte("fecha", today)
+    .gte("fecha", pastStart)
     .lte("fecha", end)
     .order("fecha", { ascending: true })
     .order("hora", { ascending: true });
@@ -83,9 +89,7 @@ export default async function AgendaPage() {
   const isCancel = (s: string | null) => (s ?? "").toLowerCase().startsWith("cancel");
   const isAttended = (s: string | null) => (s ?? "").toLowerCase().startsWith("asist");
 
-  const days: AgendaDay[] = [];
-  for (let i = 0; i < DAYS; i++) {
-    const fecha = addDaysISO(today, i);
+  function buildDay(fecha: string): AgendaDay {
     const clase = inferClassByWeekday(fecha);
     const schedule = getDaySchedule(fecha) ?? [];
     const dataSlots = byDay.get(fecha) ?? new Map<string, ReservationRow[]>();
@@ -117,9 +121,15 @@ export default async function AgendaPage() {
     const wd = weekdayLabel(fecha) ?? "";
     const dayNum = Number(fecha.split("-")[2]);
     const diaLabel =
-      fecha === today ? "Hoy" : fecha === tomorrow ? "Mañana" : `${cap(wd)} ${dayNum}`;
+      fecha === today
+        ? "Hoy"
+        : fecha === tomorrow
+          ? "Mañana"
+          : fecha === yesterday
+            ? "Ayer"
+            : `${cap(wd)} ${dayNum}`;
 
-    days.push({
+    return {
       fecha,
       diaLabel,
       weekdayName: cap(wd),
@@ -127,7 +137,19 @@ export default async function AgendaPage() {
       cerrado: clase === null,
       slots,
       totalReservados,
-    });
+    };
+  }
+
+  // Días futuros (incluye hoy).
+  const days: AgendaDay[] = [];
+  for (let i = 0; i < DAYS; i++) days.push(buildDay(addDaysISO(today, i)));
+
+  // Reservas pasadas: solo los días que SÍ tuvieron reservas (evita días vacíos),
+  // más reciente primero (ayer arriba).
+  const pastDays: AgendaDay[] = [];
+  for (let i = 1; i <= PAST_DAYS; i++) {
+    const fecha = addDaysISO(today, -i);
+    if (byDay.has(fecha)) pastDays.push(buildDay(fecha));
   }
 
   // Última corrida de sync de reservas (para "sincronizado hace X").
@@ -147,5 +169,5 @@ export default async function AgendaPage() {
       }
     : null;
 
-  return <AgendaClient days={days} lastSync={lastSync} />;
+  return <AgendaClient days={days} pastDays={pastDays} lastSync={lastSync} />;
 }
