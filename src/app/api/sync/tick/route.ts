@@ -14,15 +14,20 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
-  if (req.headers.get("x-sync-secret") !== process.env.SYNC_SECRET) {
-    return new NextResponse("unauthorized", { status: 401 });
-  }
-
   let jobId: string | undefined;
+  let bodySecret: string | undefined;
   try {
-    jobId = (await req.json())?.jobId;
+    const body = await req.json();
+    jobId = body?.jobId;
+    bodySecret = body?.secret;
   } catch {
     // sin body válido
+  }
+
+  // El secreto puede venir en el header (fetch directo) o en el body (QStash).
+  const secret = req.headers.get("x-sync-secret") ?? bodySecret;
+  if (secret !== process.env.SYNC_SECRET) {
+    return new NextResponse("unauthorized", { status: 401 });
   }
   if (!jobId) return new NextResponse("missing jobId", { status: 400 });
 

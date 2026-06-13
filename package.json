@@ -19,6 +19,7 @@
     "@sparticuz/chromium": "^133.0.0",
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.46.1",
+    "@upstash/qstash": "^2.11.0",
     "@vercel/functions": "^3.7.1",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",

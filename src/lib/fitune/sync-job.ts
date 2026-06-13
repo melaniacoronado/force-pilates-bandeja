@@ -13,6 +13,7 @@
  * reservas) o un lote de créditos (5) caben de sobra.
  */
 
+import { Client as QStashClient } from "@upstash/qstash";
 import { createServiceClient } from "@/lib/supabase/server";
 import { runClientsSync } from "./run-clients-sync";
 import { runMembershipsSync } from "./run-memberships-sync";
@@ -35,7 +36,13 @@ type JobResult = {
   membresias?: JobPart;
   reservas?: JobPart;
   creditos?: JobPart;
+  /** Reintentos del paso ACTUAL (transitorio Steel). Interno; el panel lo ignora. */
+  _retries?: number;
 };
+
+// Cuántas veces reintentar un paso que falla (ej. 502 de Steel) antes de marcarlo
+// fallido y avanzar. QStash reintenta la ENTREGA; esto reintenta el TRABAJO.
+const MAX_STEP_RETRIES = 2;
 
 type SummaryLike = {
   ok: boolean;
@@ -72,7 +79,17 @@ function baseUrl(): string | null {
   return null;
 }
 
-/** Dispara (o re-dispara) un tick. Awaiteable: el endpoint hace ACK rápido. */
+/**
+ * Dispara (o re-dispara) el siguiente tick.
+ *
+ * PROD: publica a QStash (cola de Upstash). QStash llama al endpoint desde SUS
+ * servidores → es una llamada EXTERNA, así Vercel NO la cuenta como recursión y
+ * NO dispara el 508 "Loop Detected" que rompía el self-fetch directo. QStash
+ * además reintenta la entrega si falla.
+ *
+ * LOCAL/sin QStash: cae a fetch directo (en localhost no hay protección de bucle
+ * de Vercel, así que sirve para desarrollo).
+ */
 export async function kickTick(jobId: string): Promise<void> {
   const base = baseUrl();
   const secret = process.env.SYNC_SECRET;
@@ -82,9 +99,29 @@ export async function kickTick(jobId: string): Promise<void> {
     );
     return;
   }
+  const url = `${base}${SYNC_TICK_PATH}`;
+  const qstashToken = process.env.QSTASH_TOKEN;
+
+  if (qstashToken) {
+    try {
+      const qstash = new QStashClient({ token: qstashToken });
+      // El `secret` viaja en el body; el endpoint lo valida (header o body).
+      const res = await qstash.publishJSON({
+        url,
+        body: { jobId, secret },
+        retries: 3,
+      });
+      console.log(`[sync-job] kickTick QStash encolado job=${jobId} msg=${res.messageId}`);
+    } catch (e) {
+      console.warn(`[sync-job] kickTick QStash ERROR job=${jobId}:`, String(e));
+    }
+    return;
+  }
+
+  // Fallback directo (local / sin QStash).
   try {
-    console.log(`[sync-job] kickTick → ${base}${SYNC_TICK_PATH} job=${jobId}`);
-    const res = await fetch(`${base}${SYNC_TICK_PATH}`, {
+    console.log(`[sync-job] kickTick fetch directo → ${url} job=${jobId}`);
+    const res = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", "x-sync-secret": secret },
       body: JSON.stringify({ jobId }),
@@ -180,38 +217,59 @@ export async function advanceSyncJob(jobId: string): Promise<{ done: boolean }> 
   let roundSince = j.round_since;
   let creditsR0 = j.credits_r0;
   let creditsTicks = j.credits_ticks;
+  let retries = result._retries ?? 0;
+
+  // ¿Reintentar el paso actual (transitorio) o rendirse y avanzar?
+  const canRetry = () => retries < MAX_STEP_RETRIES;
 
   try {
     if (step === "clients") {
       const c = await runClientsSync("manual", { notify: false });
-      result.clientes = toPart(c);
-      step = "memberships";
-      progress = 22;
-      phase = "Sincronizando membresías…";
+      if (!c.ok && canRetry()) {
+        retries += 1;
+        progress = 8;
+        phase = `Reintentando clientes… (${retries}/${MAX_STEP_RETRIES})`;
+      } else {
+        result.clientes = toPart(c);
+        retries = 0;
+        step = "memberships";
+        progress = 22;
+        phase = "Sincronizando membresías…";
+      }
     } else if (step === "memberships") {
       const m = await runMembershipsSync("manual", { notify: false });
-      result.membresias = toPart(m);
-      step = "reservations";
-      progress = 35;
-      phase = "Sincronizando reservas…";
+      if (!m.ok && canRetry()) {
+        retries += 1;
+        progress = 24;
+        phase = `Reintentando membresías… (${retries}/${MAX_STEP_RETRIES})`;
+      } else {
+        result.membresias = toPart(m);
+        retries = 0;
+        step = "reservations";
+        progress = 35;
+        phase = "Sincronizando reservas…";
+      }
     } else if (step === "reservations") {
       const r = await runReservationsSync("manual", { notify: false });
-      result.reservas = toPart(r);
-      step = "credits";
-      progress = 40;
-      roundSince = new Date().toISOString();
-      phase = "Actualizando créditos…";
+      if (!r.ok && canRetry()) {
+        retries += 1;
+        progress = 37;
+        phase = `Reintentando reservas… (${retries}/${MAX_STEP_RETRIES})`;
+      } else {
+        result.reservas = toPart(r);
+        retries = 0;
+        step = "credits";
+        progress = 40;
+        roundSince = new Date().toISOString();
+        phase = "Actualizando créditos…";
+      }
     } else if (step === "credits") {
       const cr = await runCreditsSync("manual", {
         notify: false,
         since: roundSince ?? undefined,
       });
-      const prev = result.creditos ?? {
-        ok: true,
-        inserted: 0,
-        updated: 0,
-        newNames: [],
-      };
+      // Acumular (un lote fallido aporta 0, no rompe el total).
+      const prev = result.creditos ?? { ok: true, inserted: 0, updated: 0, newNames: [] };
       result.creditos = {
         ok: prev.ok && cr.ok,
         inserted: 0,
@@ -219,20 +277,32 @@ export async function advanceSyncJob(jobId: string): Promise<{ done: boolean }> 
         newNames: [...(prev.newNames ?? []), ...cr.newNames].slice(0, 60),
         error: cr.error ?? prev.error,
       };
-      if (creditsR0 == null) creditsR0 = cr.remaining; // pendientes tras 1er lote
-      creditsTicks += 1;
-      progress = creditsProg(creditsR0, cr.remaining);
-      const keepGoing = cr.ok && cr.remaining > 0 && creditsTicks < MAX_CREDIT_TICKS;
-      if (keepGoing) {
-        phase = `Actualizando créditos… faltan ${cr.remaining}`;
+
+      if (!cr.ok && canRetry()) {
+        // Lote falló (ej. Steel 502): reintentar el MISMO lote sin avanzar.
+        retries += 1;
+        progress = creditsR0 != null ? creditsProg(creditsR0, creditsR0) : 40;
+        phase = `Reintentando créditos… (${retries}/${MAX_STEP_RETRIES})`;
       } else {
-        step = "done";
-        progress = 100;
-        phase = "";
+        retries = 0;
+        if (cr.ok) {
+          if (creditsR0 == null) creditsR0 = cr.remaining; // pendientes tras 1er lote OK
+          creditsTicks += 1;
+          progress = creditsProg(creditsR0, cr.remaining);
+        }
+        const keepGoing = cr.ok && cr.remaining > 0 && creditsTicks < MAX_CREDIT_TICKS;
+        if (keepGoing) {
+          phase = `Actualizando créditos… faltan ${cr.remaining}`;
+        } else {
+          step = "done";
+          progress = 100;
+          phase = "";
+        }
       }
     } else {
       return { done: true };
     }
+    result._retries = retries;
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
     console.error("[sync-job] paso falló:", j.step, msg);
