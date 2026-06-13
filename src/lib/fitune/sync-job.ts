@@ -131,7 +131,12 @@ interface SyncJobRow {
   credits_r0: number | null;
   credits_ticks: number;
   result: JobResult;
+  created_at: string;
 }
+
+// Tope de pared: si un job lleva más de esto corriendo (ej. reintentos que nunca
+// avanzan por Steel colgado), lo marcamos error para no encadenar para siempre.
+const JOB_MAX_AGE_MS = 15 * 60 * 1000;
 
 /**
  * Avanza el job UN paso. Devuelve {done} para que el tick decida si re-encadena.
@@ -141,11 +146,24 @@ export async function advanceSyncJob(jobId: string): Promise<{ done: boolean }> 
   const supabase = createServiceClient();
   const { data: job } = await supabase
     .from("sync_jobs")
-    .select("id, status, step, round_since, credits_r0, credits_ticks, result")
+    .select("id, status, step, round_since, credits_r0, credits_ticks, result, created_at")
     .eq("id", jobId)
     .single();
   const j = job as SyncJobRow | null;
   if (!j || j.status !== "running") return { done: true };
+
+  // Guard de pared: abortar jobs eternos (Steel colgado en cada reintento).
+  if (Date.now() - new Date(j.created_at).getTime() > JOB_MAX_AGE_MS) {
+    await supabase
+      .from("sync_jobs")
+      .update({
+        status: "error",
+        error: "Tiempo máximo del job excedido (15 min).",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", jobId);
+    return { done: true };
+  }
 
   const result: JobResult = (j.result ?? {}) as JobResult;
   let step = j.step;

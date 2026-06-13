@@ -31,7 +31,19 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ accepted: true });
 }
 
+// Presupuesto por tick: si el paso (sobre todo el connect de Steel/Cloudflare en
+// créditos) se cuelga y se acerca a los 60s de Vercel, NO esperamos a que lo
+// maten — cortamos a los 52s y encadenamos igual. El siguiente tick reintenta
+// saltándose lo ya hecho (filtro `since`). Así la cadena se auto-sana aunque un
+// tick se cuelgue, sin depender de la app abierta ni del cron.
+const TICK_BUDGET_MS = 52_000;
+
 async function processAndChain(jobId: string): Promise<void> {
-  const { done } = await advanceSyncJob(jobId);
-  if (!done) await kickTick(jobId);
+  const result = await Promise.race([
+    advanceSyncJob(jobId),
+    new Promise<{ done: boolean }>((resolve) =>
+      setTimeout(() => resolve({ done: false }), TICK_BUDGET_MS)
+    ),
+  ]);
+  if (!result.done) await kickTick(jobId);
 }
