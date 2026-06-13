@@ -15,18 +15,8 @@ import { RefreshCw, X, Check, AlertTriangle, Users, CreditCard, CalendarDays, Co
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { es } from "date-fns/locale";
-import {
-  syncClientsStep,
-  syncMembershipsStep,
-  syncReservationsStep,
-  syncCreditsStep,
-  syncCreditsContinue,
-  notifySyncFinished,
-} from "@/app/clientes/sync-actions";
-import type { SyncRunSummary } from "@/lib/fitune/run-clients-sync";
-import type { MembershipsSyncRunSummary } from "@/lib/fitune/run-memberships-sync";
-import type { ReservationsSyncRunSummary } from "@/lib/fitune/run-reservations-sync";
-import type { CreditsSyncRunSummary } from "@/lib/fitune/run-credits-sync";
+import { startBackgroundSync } from "@/app/clientes/sync-actions";
+import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 export interface LastSyncInfo {
@@ -152,15 +142,11 @@ function readProgress(): { value: number; phase: string } | null {
   return progValue == null ? null : { value: progValue, phase: progPhase };
 }
 
-// ─── Orquestación del sync A NIVEL DE MÓDULO ─────────────────────────────────
-// Antes el bucle vivía en el onClick del componente, atado a la página: al
-// navegar entre /clientes y /agenda la instancia se desmontaba y el proceso se
-// interrumpía (había que re-picar). Aquí el bucle es una función de módulo: el
-// botón solo la dispara, y sigue corriendo aunque cambies de página (mismo
-// contexto JS, sin desmontes que la maten). Cualquier SyncButton montado lee el
-// progreso del store y se entera del fin por SYNC_DONE_EVENT.
-// (Sigue siendo client-side: cerrar/segundo-plano la app sí la detiene — eso
-// requeriría mover la orquestación al servidor.)
+// ─── Estado del sync A NIVEL DE MÓDULO ───────────────────────────────────────
+// La ORQUESTACIÓN ya NO vive aquí: corre en el servidor como un job (ver
+// lib/fitune/sync-job.ts + /api/sync/tick). Aquí solo: (1) encolamos el job, y
+// (2) sondeamos su progreso para pintar la barra. Por eso el sync sobrevive
+// cerrar/segundo-plano la app: el navegador ya no es el motor.
 const SYNC_DONE_EVENT = "force-sync-done";
 let syncRunning = false;
 let lastFinish: { status: "success" | "error"; at: number } | null = null;
@@ -172,115 +158,137 @@ function readLastFinish(): { status: "success" | "error"; at: number } | null {
   return lastFinish;
 }
 
-async function runSync(): Promise<void> {
+// ── Driver client-side: SOLO encola + sondea (la orquestación vive en el server)
+// El botón crea el job (startBackgroundSync) y aquí sondeamos el row `sync_jobs`
+// para pintar la barra. Como es estado del SERVIDOR, sobrevive navegar, cerrar y
+// reabrir la app: al montar, resumeSyncPolling() se re-engancha al job activo.
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollingJobId: string | null = null;
+let pollSupabase: ReturnType<typeof createClient> | null = null;
+
+interface SyncJobRow {
+  id: string;
+  status: string;
+  step: string;
+  progress: number | null;
+  phase: string | null;
+  result: {
+    clientes?: PartSummary | null;
+    membresias?: PartSummary | null;
+    reservas?: PartSummary | null;
+    creditos?: PartSummary | null;
+  } | null;
+}
+
+function capForStep(step: string, progress: number): number {
+  if (step === "done") return 100;
+  // tope suave para que el trickle creepee entre sondeos.
+  return Math.min(98, progress + 14);
+}
+
+async function pollJobOnce(): Promise<void> {
+  if (!pollSupabase) pollSupabase = createClient();
+  const sb = pollSupabase;
+  const sel = "id, status, step, progress, phase, result";
+  const { data } = pollingJobId
+    ? await sb.from("sync_jobs").select(sel).eq("id", pollingJobId).maybeSingle()
+    : await sb
+        .from("sync_jobs")
+        .select(sel)
+        .eq("status", "running")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+  const job = data as unknown as SyncJobRow | null;
+  if (!job) {
+    stopPolling();
+    progClear();
+    return;
+  }
+  pollingJobId = job.id;
+
+  if (job.status === "running") {
+    const p = job.progress ?? 0;
+    progStage(p, capForStep(job.step, p), job.phase ?? "Sincronizando…");
+    return;
+  }
+
+  // done | error → mostrar resultado y cerrar.
+  const r = job.result ?? {};
+  persistResult({
+    at: Date.now(),
+    clientes: r.clientes ?? null,
+    membresias: r.membresias ?? null,
+    reservas: r.reservas ?? null,
+    creditos: r.creditos ?? null,
+  });
+  if (job.status === "error") {
+    toast.error("La sincronización falló. Revisa el panel de resultados.");
+    lastFinish = { status: "error", at: Date.now() };
+  } else {
+    lastFinish = { status: "success", at: Date.now() };
+  }
+  progFinish();
+  stopPolling();
+  setTimeout(() => progClear(), 900);
+  try {
+    window.dispatchEvent(new CustomEvent(SYNC_DONE_EVENT));
+  } catch {
+    // sin CustomEvent — no es crítico.
+  }
+}
+
+function startPolling(jobId: string | null): void {
+  if (jobId) pollingJobId = jobId;
+  syncRunning = true;
+  emitProgress();
+  if (pollTimer != null) return;
+  void pollJobOnce();
+  pollTimer = setInterval(() => void pollJobOnce(), 2500);
+}
+
+function stopPolling(): void {
+  syncRunning = false;
+  if (pollTimer != null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  emitProgress();
+}
+
+/** Al montar: si hay un job corriendo, re-engancharse (sobrevive reabrir app). */
+async function resumeSyncPolling(): Promise<void> {
+  if (syncRunning || pollTimer != null) return;
+  const sb = pollSupabase ?? (pollSupabase = createClient());
+  const { data } = await sb
+    .from("sync_jobs")
+    .select("id")
+    .eq("status", "running")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (data) startPolling((data as { id: string }).id);
+}
+
+/** Lo que dispara el botón: encola el job en el servidor y arranca el sondeo. */
+async function triggerSync(): Promise<void> {
   if (syncRunning) return;
   syncRunning = true;
-  progStage(4, 15, "Sincronizando clientes…"); // emite → refleja "corriendo"
+  progStage(4, 16, "Iniciando sincronización…");
+  let jobId: string | null = null;
   try {
-    let c: SyncRunSummary | null = null;
-    try {
-      c = await syncClientsStep();
-    } catch {
-      c = null;
-    }
-
-    progStage(17, 27, "Sincronizando membresías…");
-    let m: MembershipsSyncRunSummary | null = null;
-    try {
-      m = await syncMembershipsStep();
-    } catch {
-      m = null;
-    }
-
-    progStage(29, 38, "Sincronizando reservas…");
-    let r: ReservationsSyncRunSummary | null = null;
-    try {
-      r = await syncReservationsStep();
-    } catch {
-      r = null;
-    }
-
-    progStage(40, 48, "Actualizando créditos…");
-    const cr: CreditsSyncRunSummary = await syncCreditsStep(c, m, r);
-    const roundSince = cr.roundSince ?? new Date().toISOString();
-
-    let crTotal = { ok: cr.ok, updated: cr.updated, newNames: [...cr.newNames] };
-    let last = cr;
-    let guard = 0;
-    // Progreso de créditos por contador real: R0 = pendientes tras el 1er batch;
-    // la barra va de 40% a 96% conforme `remaining` baja a 0.
-    const R0 = cr.remaining;
-    const creditsProg = (remaining: number) =>
-      !R0 || R0 <= 0
-        ? 96
-        : 40 + 56 * Math.min(1, Math.max(0, (R0 - remaining) / R0));
-    const creditsStage = (remaining: number) =>
-      progStage(
-        creditsProg(remaining),
-        creditsProg(Math.max(0, remaining - 5)),
-        remaining > 0
-          ? `Actualizando créditos… faltan ${remaining}`
-          : "Actualizando créditos…"
-      );
-    creditsStage(cr.remaining);
-    while (last.ok && last.remaining > 0 && guard < 12) {
-      guard++;
-      creditsStage(last.remaining);
-      last = await syncCreditsContinue(roundSince);
-      crTotal = {
-        ok: crTotal.ok && last.ok,
-        updated: crTotal.updated + last.updated,
-        newNames: [...crTotal.newNames, ...last.newNames].slice(0, 60),
-      };
-    }
-    creditsStage(last.remaining);
-
-    const crAgg: CreditsSyncRunSummary = {
-      ...cr,
-      ok: crTotal.ok,
-      updated: crTotal.updated,
-      newNames: crTotal.newNames,
-      remaining: last.remaining,
-    };
-
-    // Push "sincronización terminada" al FINAL del bucle.
-    await notifySyncFinished(c, m, r, crAgg).catch(() => undefined);
-
-    const newResult: SyncResult = {
-      at: Date.now(),
-      clientes: c,
-      membresias: m,
-      reservas: r,
-      creditos: crAgg,
-    };
-    persistResult(newResult); // emite SYNC_RESULT_EVENT → panel en todas las instancias
-
-    const anyOk =
-      (c?.ok ?? false) || (m?.ok ?? false) || (r?.ok ?? false) || crAgg.ok;
-    if (anyOk) {
-      lastFinish = { status: "success", at: Date.now() };
-    } else {
-      toast.error(
-        c?.error ?? m?.error ?? r?.error ?? crAgg.error ?? "No se pudo sincronizar",
-        { duration: 9000 }
-      );
-      lastFinish = { status: "error", at: Date.now() };
-    }
-    progFinish();
+    const res = await startBackgroundSync();
+    jobId = res.jobId;
   } catch {
-    toast.error("Error inesperado en la sincronización");
-    lastFinish = { status: "error", at: Date.now() };
-    progFinish();
-  } finally {
-    syncRunning = false;
-    emitProgress(); // refleja "corriendo=false" en el botón de cualquier página
-    setTimeout(() => progClear(), 700);
-    try {
-      window.dispatchEvent(new CustomEvent(SYNC_DONE_EVENT));
-    } catch {
-      // sin CustomEvent — no es crítico.
-    }
+    jobId = null;
   }
+  if (!jobId) {
+    toast.error("No se pudo iniciar la sincronización");
+    syncRunning = false;
+    progClear();
+    return;
+  }
+  startPolling(jobId);
 }
 
 export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
@@ -304,6 +312,9 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
     };
     window.addEventListener(SYNC_PROGRESS_EVENT, onProg);
     window.addEventListener(SYNC_DONE_EVENT, onDone);
+    // Si hay un job de sync corriendo (lo arrancó otra sesión/dispositivo o quedó
+    // de antes de cerrar la app), re-engancharse para mostrar la barra.
+    void resumeSyncPolling();
     return () => {
       window.removeEventListener(SYNC_PROGRESS_EVENT, onProg);
       window.removeEventListener(SYNC_DONE_EVENT, onDone);
@@ -370,7 +381,7 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         </span>
         <button
           type="button"
-          onClick={() => void runSync()}
+          onClick={() => void triggerSync()}
           disabled={running}
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full border border-border/70",

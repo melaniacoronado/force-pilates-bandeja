@@ -33,6 +33,22 @@ import {
   type CreditsSyncRunSummary,
 } from "@/lib/fitune/run-credits-sync";
 import { sendPushToAdmins, sendPushToFatima } from "@/lib/push";
+import { startSyncJob, kickTick } from "@/lib/fitune/sync-job";
+
+/**
+ * Arranca el sync EN SEGUNDO PLANO (servidor). Crea el job y dispara el 1er
+ * tick; el resto se auto-encadena server-to-server (ver sync-job.ts). El botón
+ * solo necesita el jobId para luego sondear el progreso. Fátima puede cerrar la
+ * app: el sync sigue.
+ */
+export async function startBackgroundSync(): Promise<{ jobId: string | null }> {
+  const jobId = await startSyncJob("manual");
+  if (jobId) {
+    // Await del ACK (el endpoint responde al instante vía waitUntil).
+    await kickTick(jobId);
+  }
+  return { jobId };
+}
 
 /** Paso 1: solo clientes. notify=false (la push combinada va en el paso 3). */
 export async function syncClientsStep(): Promise<SyncRunSummary> {

@@ -1,0 +1,284 @@
+/**
+ * sync-job.ts
+ * Orquestación del sync EN EL SERVIDOR vía un job en BD (tabla `sync_jobs`).
+ *
+ * Antes el navegador encadenaba los pasos → cerrar/segundo-plano la app cortaba
+ * el sync. Ahora:
+ *   - El botón crea el job (startSyncJob) y dispara el 1er tick (kickTick).
+ *   - `/api/sync/tick` hace UN paso por invocación (advanceSyncJob) y, si falta,
+ *     se llama a sí mismo (kickTick) → server-to-server, sin navegador.
+ *   - El front lee el row para pintar la barra de progreso.
+ *
+ * Cada tick es su propia función de Vercel (60s). Un paso (clientes/membresías/
+ * reservas) o un lote de créditos (5) caben de sobra.
+ */
+
+import { createServiceClient } from "@/lib/supabase/server";
+import { runClientsSync } from "./run-clients-sync";
+import { runMembershipsSync } from "./run-memberships-sync";
+import { runReservationsSync } from "./run-reservations-sync";
+import { runCreditsSync } from "./run-credits-sync";
+import { sendPushToFatima, sendPushToAdmins } from "@/lib/push";
+
+export const SYNC_TICK_PATH = "/api/sync/tick";
+
+/** Resumen por parte que guardamos en sync_jobs.result (para el panel del front). */
+export interface JobPart {
+  ok: boolean;
+  inserted: number;
+  updated: number;
+  newNames: string[];
+  error?: string | null;
+}
+type JobResult = {
+  clientes?: JobPart;
+  membresias?: JobPart;
+  reservas?: JobPart;
+  creditos?: JobPart;
+};
+
+type SummaryLike = {
+  ok: boolean;
+  inserted?: number;
+  updated?: number;
+  newNames?: string[];
+  error?: string;
+};
+function toPart(s: SummaryLike | null): JobPart {
+  if (!s)
+    return { ok: false, inserted: 0, updated: 0, newNames: [], error: "No se pudo correr." };
+  return {
+    ok: s.ok,
+    inserted: s.inserted ?? 0,
+    updated: s.updated ?? 0,
+    newNames: s.newNames ?? [],
+    error: s.error,
+  };
+}
+
+const MAX_CREDIT_TICKS = 20; // guard anti-bucle (cada tick procesa ≤5)
+
+/** Barra de créditos: 40% → 96% conforme `remaining` baja desde R0 hasta 0. */
+function creditsProg(r0: number | null, remaining: number): number {
+  if (!r0 || r0 <= 0) return 96;
+  return Math.round(40 + 56 * Math.min(1, Math.max(0, (r0 - remaining) / r0)));
+}
+
+/** URL base para el self-fetch. Producción debe setear SYNC_BASE_URL. */
+function baseUrl(): string | null {
+  const explicit = process.env.SYNC_BASE_URL;
+  if (explicit) return explicit.replace(/\/$/, "");
+  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
+  return null;
+}
+
+/** Dispara (o re-dispara) un tick. Awaiteable: el endpoint hace ACK rápido. */
+export async function kickTick(jobId: string): Promise<void> {
+  const base = baseUrl();
+  const secret = process.env.SYNC_SECRET;
+  if (!base || !secret) {
+    console.warn("[sync-job] falta SYNC_BASE_URL o SYNC_SECRET; no se puede encadenar");
+    return;
+  }
+  await fetch(`${base}${SYNC_TICK_PATH}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-sync-secret": secret },
+    body: JSON.stringify({ jobId }),
+    cache: "no-store",
+  }).catch((e) => console.warn("[sync-job] kickTick falló:", String(e)));
+}
+
+/**
+ * Crea un job nuevo (o devuelve el que ya esté corriendo, para no duplicar).
+ * NO dispara el tick — eso lo hace el caller (startBackgroundSync).
+ */
+export async function startSyncJob(
+  trigger: "manual" | "scheduled"
+): Promise<string | null> {
+  const supabase = createServiceClient();
+  const { data: existing } = await supabase
+    .from("sync_jobs")
+    .select("id")
+    .eq("status", "running")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (existing) return (existing as { id: string }).id;
+
+  const { data, error } = await supabase
+    .from("sync_jobs")
+    .insert({
+      status: "running",
+      step: "clients",
+      progress: 4,
+      phase: "Sincronizando clientes…",
+      trigger,
+    })
+    .select("id")
+    .single();
+  if (error || !data) {
+    console.error("[sync-job] no se pudo crear el job:", error?.message);
+    return null;
+  }
+  return (data as { id: string }).id;
+}
+
+interface SyncJobRow {
+  id: string;
+  status: string;
+  step: string;
+  round_since: string | null;
+  credits_r0: number | null;
+  credits_ticks: number;
+  result: JobResult;
+}
+
+/**
+ * Avanza el job UN paso. Devuelve {done} para que el tick decida si re-encadena.
+ * Cada llamada hace exactamente un paso (o un lote de créditos).
+ */
+export async function advanceSyncJob(jobId: string): Promise<{ done: boolean }> {
+  const supabase = createServiceClient();
+  const { data: job } = await supabase
+    .from("sync_jobs")
+    .select("id, status, step, round_since, credits_r0, credits_ticks, result")
+    .eq("id", jobId)
+    .single();
+  const j = job as SyncJobRow | null;
+  if (!j || j.status !== "running") return { done: true };
+
+  const result: JobResult = (j.result ?? {}) as JobResult;
+  let step = j.step;
+  let progress = 0;
+  let phase = ""; // cada rama de abajo la setea
+  let roundSince = j.round_since;
+  let creditsR0 = j.credits_r0;
+  let creditsTicks = j.credits_ticks;
+
+  try {
+    if (step === "clients") {
+      const c = await runClientsSync("manual", { notify: false });
+      result.clientes = toPart(c);
+      step = "memberships";
+      progress = 22;
+      phase = "Sincronizando membresías…";
+    } else if (step === "memberships") {
+      const m = await runMembershipsSync("manual", { notify: false });
+      result.membresias = toPart(m);
+      step = "reservations";
+      progress = 35;
+      phase = "Sincronizando reservas…";
+    } else if (step === "reservations") {
+      const r = await runReservationsSync("manual", { notify: false });
+      result.reservas = toPart(r);
+      step = "credits";
+      progress = 40;
+      roundSince = new Date().toISOString();
+      phase = "Actualizando créditos…";
+    } else if (step === "credits") {
+      const cr = await runCreditsSync("manual", {
+        notify: false,
+        since: roundSince ?? undefined,
+      });
+      const prev = result.creditos ?? {
+        ok: true,
+        inserted: 0,
+        updated: 0,
+        newNames: [],
+      };
+      result.creditos = {
+        ok: prev.ok && cr.ok,
+        inserted: 0,
+        updated: (prev.updated ?? 0) + (cr.updated ?? 0),
+        newNames: [...(prev.newNames ?? []), ...cr.newNames].slice(0, 60),
+        error: cr.error ?? prev.error,
+      };
+      if (creditsR0 == null) creditsR0 = cr.remaining; // pendientes tras 1er lote
+      creditsTicks += 1;
+      progress = creditsProg(creditsR0, cr.remaining);
+      const keepGoing = cr.ok && cr.remaining > 0 && creditsTicks < MAX_CREDIT_TICKS;
+      if (keepGoing) {
+        phase = `Actualizando créditos… faltan ${cr.remaining}`;
+      } else {
+        step = "done";
+        progress = 100;
+        phase = "";
+      }
+    } else {
+      return { done: true };
+    }
+  } catch (e) {
+    const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+    console.error("[sync-job] paso falló:", j.step, msg);
+    await supabase
+      .from("sync_jobs")
+      .update({ status: "error", error: msg, updated_at: new Date().toISOString() })
+      .eq("id", jobId);
+    return { done: true };
+  }
+
+  const done = step === "done";
+  await supabase
+    .from("sync_jobs")
+    .update({
+      step,
+      progress,
+      phase,
+      result,
+      round_since: roundSince,
+      credits_r0: creditsR0,
+      credits_ticks: creditsTicks,
+      status: done ? "done" : "running",
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", jobId);
+
+  if (done) {
+    await sendJobFinishedPush(result).catch(() => undefined);
+  }
+  return { done };
+}
+
+/** Push de "sincronización terminada" a TODOS (con o sin cambios). */
+async function sendJobFinishedPush(result: JobResult): Promise<void> {
+  const cChanged = (result.clientes?.inserted ?? 0) + (result.clientes?.updated ?? 0);
+  const mChanged = (result.membresias?.inserted ?? 0) + (result.membresias?.updated ?? 0);
+  const rChanged = (result.reservas?.inserted ?? 0) + (result.reservas?.updated ?? 0);
+  const crChanged = result.creditos?.updated ?? 0;
+
+  const failed: string[] = [];
+  if (result.clientes && !result.clientes.ok) failed.push("clientes");
+  if (result.membresias && !result.membresias.ok) failed.push("membresías");
+  if (result.reservas && !result.reservas.ok) failed.push("reservas");
+  if (result.creditos && !result.creditos.ok) failed.push("créditos");
+
+  const partsCount = [result.clientes, result.membresias, result.reservas, result.creditos].filter(
+    Boolean
+  ).length;
+
+  if (partsCount > 0 && failed.length === partsCount) {
+    await sendPushToAdmins({
+      title: "⚠️ Sync con problemas",
+      body: "Falló todo el sync. Revisa la app.",
+    });
+    return;
+  }
+
+  if (cChanged === 0 && mChanged === 0 && rChanged === 0 && crChanged === 0 && failed.length === 0) {
+    await sendPushToFatima({
+      title: "✅ Sincronización terminada",
+      body: "Sin cambios nuevos — ya estás al día.",
+    });
+    return;
+  }
+
+  const parts: string[] = [];
+  if (cChanged) parts.push(`${result.clientes?.inserted ?? 0} clientes`);
+  if (mChanged) parts.push(`${result.membresias?.inserted ?? 0} membresías`);
+  if (rChanged) parts.push(`${result.reservas?.inserted ?? 0} reservas`);
+  if (crChanged) parts.push(`${crChanged} créditos`);
+  let body = parts.length ? `Cambios: ${parts.join(" · ")}` : "Datos actualizados";
+  if (failed.length) body += ` · ojo: falló ${failed.join(" y ")}`;
+
+  await sendPushToFatima({ title: "✅ Sincronizado desde FitTune", body });
+}
