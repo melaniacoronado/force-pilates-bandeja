@@ -743,6 +743,7 @@ function CoachReport({ coachId }: { coachId: string }) {
   });
   const [rows, setRows] = useState<CoachClassRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const totalAsistieron = rows.reduce((acc, r) => acc + r.asistieron, 0);
 
   useEffect(() => {
     let active = true;
@@ -805,6 +806,10 @@ function CoachReport({ coachId }: { coachId: string }) {
         <>
           <p className="mb-2 text-[12.5px] font-semibold text-primary">
             {rows.length} {rows.length === 1 ? "clase" : "clases"}
+            <span className="text-muted-foreground">
+              {" · "}
+              {totalAsistieron} {totalAsistieron === 1 ? "asistente" : "asistentes"}
+            </span>
           </p>
           <ul className="space-y-1">
             {rows.map((r) => {
@@ -817,11 +822,18 @@ function CoachReport({ coachId }: { coachId: string }) {
                   <span className="w-14 shrink-0 font-semibold tabular-nums text-foreground">
                     {dayLabel(r.fecha)}
                   </span>
-                  <span className="w-12 shrink-0 tabular-nums text-muted-foreground">
+                  <span className="w-11 shrink-0 tabular-nums text-muted-foreground">
                     {r.hora}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-foreground/80">
                     {clase ?? "—"}
+                  </span>
+                  <span
+                    className="flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-success"
+                    title="Asistieron (sin canceladas ni faltantes)"
+                  >
+                    <Check className="h-3 w-3" />
+                    {r.asistieron}
                   </span>
                 </li>
               );

@@ -177,10 +177,11 @@ export async function setSlotCoach(
   return { ok: true };
 }
 
-/** Una clase que dio una coach (slot asignado). */
+/** Una clase que dio una coach (slot asignado), con asistencia real. */
 export interface CoachClassRow {
   fecha: string; // YYYY-MM-DD
   hora: string; // "HH:mm"
+  asistieron: number; // personas que SÍ asistieron (no canceladas, no faltantes)
 }
 
 /**
@@ -188,6 +189,9 @@ export interface CoachClassRow {
  * `month` es 1–12. Devuelve ordenado por fecha y hora ascendente.
  * La clase de cada slot se infiere del día de la semana en el cliente
  * (WEEKLY_SCHEDULE), así que aquí solo devolvemos fecha+hora.
+ *
+ * `asistieron` = reservas del slot con asistencia confirmada ("Asistió"),
+ * excluyendo canceladas y faltantes (las que no se marcaron como asistió).
  */
 export async function getCoachClasses(
   coachId: string,
@@ -202,18 +206,48 @@ export async function getCoachClasses(
   const end = `${year}-${mm}-${String(lastDay).padStart(2, "0")}`;
 
   const supabase = createServiceClient();
-  const { data, error } = await supabase
-    .from("slot_coaches")
-    .select("fecha, hora")
-    .eq("coach_id", coachId)
-    .gte("fecha", start)
-    .lte("fecha", end)
-    .order("fecha", { ascending: true })
-    .order("hora", { ascending: true });
 
-  if (error) {
-    console.error("[agenda] getCoachClasses error:", error.message);
+  // Slots asignados a la coach + reservas del mes (en paralelo).
+  const [slotsRes, resvRes] = await Promise.all([
+    supabase
+      .from("slot_coaches")
+      .select("fecha, hora")
+      .eq("coach_id", coachId)
+      .gte("fecha", start)
+      .lte("fecha", end)
+      .order("fecha", { ascending: true })
+      .order("hora", { ascending: true }),
+    supabase
+      .from("reservations")
+      .select("fecha, hora, estado, asistencia")
+      .gte("fecha", start)
+      .lte("fecha", end),
+  ]);
+
+  if (slotsRes.error) {
+    console.error("[agenda] getCoachClasses error:", slotsRes.error.message);
     return [];
   }
-  return (data ?? []) as CoachClassRow[];
+
+  // (fecha|hora) → # de asistencias confirmadas.
+  const attended = new Map<string, number>();
+  const isCancel = (s: string | null) => (s ?? "").toLowerCase().startsWith("cancel");
+  const isAttended = (s: string | null) => (s ?? "").toLowerCase().startsWith("asist");
+  for (const r of (resvRes.data ?? []) as Array<{
+    fecha: string;
+    hora: string;
+    estado: string | null;
+    asistencia: string | null;
+  }>) {
+    if (isAttended(r.asistencia) && !isCancel(r.estado)) {
+      const k = `${r.fecha}|${r.hora}`;
+      attended.set(k, (attended.get(k) ?? 0) + 1);
+    }
+  }
+
+  return (slotsRes.data ?? []).map((s) => ({
+    fecha: s.fecha as string,
+    hora: s.hora as string,
+    asistieron: attended.get(`${s.fecha}|${s.hora}`) ?? 0,
+  }));
 }
