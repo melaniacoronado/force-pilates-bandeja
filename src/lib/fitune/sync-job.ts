@@ -77,15 +77,23 @@ export async function kickTick(jobId: string): Promise<void> {
   const base = baseUrl();
   const secret = process.env.SYNC_SECRET;
   if (!base || !secret) {
-    console.warn("[sync-job] falta SYNC_BASE_URL o SYNC_SECRET; no se puede encadenar");
+    console.warn(
+      `[sync-job] kickTick ABORT: base=${base ? "ok" : "FALTA"} secret=${secret ? "ok" : "FALTA"}`
+    );
     return;
   }
-  await fetch(`${base}${SYNC_TICK_PATH}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-sync-secret": secret },
-    body: JSON.stringify({ jobId }),
-    cache: "no-store",
-  }).catch((e) => console.warn("[sync-job] kickTick falló:", String(e)));
+  try {
+    console.log(`[sync-job] kickTick → ${base}${SYNC_TICK_PATH} job=${jobId}`);
+    const res = await fetch(`${base}${SYNC_TICK_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-sync-secret": secret },
+      body: JSON.stringify({ jobId }),
+      cache: "no-store",
+    });
+    console.log(`[sync-job] kickTick status=${res.status} job=${jobId}`);
+  } catch (e) {
+    console.warn(`[sync-job] kickTick ERROR job=${jobId}:`, String(e));
+  }
 }
 
 /**

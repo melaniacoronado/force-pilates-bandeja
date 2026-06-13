@@ -39,11 +39,21 @@ export async function POST(req: NextRequest) {
 const TICK_BUDGET_MS = 52_000;
 
 async function processAndChain(jobId: string): Promise<void> {
+  const t0 = Date.now();
+  console.log(`[tick] start job=${jobId}`);
+  let timedOut = false;
   const result = await Promise.race([
     advanceSyncJob(jobId),
     new Promise<{ done: boolean }>((resolve) =>
-      setTimeout(() => resolve({ done: false }), TICK_BUDGET_MS)
+      setTimeout(() => {
+        timedOut = true;
+        resolve({ done: false });
+      }, TICK_BUDGET_MS)
     ),
   ]);
+  const ms = Date.now() - t0;
+  console.log(
+    `[tick] step end job=${jobId} done=${result.done} timedOut=${timedOut} ms=${ms} → chain=${!result.done}`
+  );
   if (!result.done) await kickTick(jobId);
 }
