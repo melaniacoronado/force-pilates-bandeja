@@ -104,7 +104,12 @@ export async function kickTick(jobId: string): Promise<void> {
 
   if (qstashToken) {
     try {
-      const qstash = new QStashClient({ token: qstashToken });
+      // `QSTASH_URL` permite apuntar al endpoint de tu región (la consola de
+      // Upstash lo da junto al token). Sin él, el SDK usa el global.
+      const qstash = new QStashClient({
+        token: qstashToken,
+        ...(process.env.QSTASH_URL ? { baseUrl: process.env.QSTASH_URL } : {}),
+      });
       // El `secret` viaja en el body; el endpoint lo valida (header o body).
       const res = await qstash.publishJSON({
         url,
