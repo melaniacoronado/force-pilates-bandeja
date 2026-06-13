@@ -17,6 +17,8 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   GraduationCap,
   History,
   Loader2,
@@ -29,7 +31,7 @@ import { toast } from "sonner";
 import { SyncButton, type LastSyncInfo } from "@/components/clientes/sync-button";
 import type { AgendaDay, AgendaSlot, Coach } from "@/lib/types";
 import { AppHeader } from "@/components/app-header";
-import { originLabel } from "@/lib/catalog";
+import { originLabel, inferClassByWeekday } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -43,6 +45,8 @@ import {
   createCoach,
   renameCoach,
   archiveCoach,
+  getCoachClasses,
+  type CoachClassRow,
 } from "./actions";
 
 /** Override local de la coach de un slot (feedback inmediato sin esperar refetch). */
@@ -516,6 +520,8 @@ function CoachesManager({
   const [pending, startTransition] = useTransition();
   const [editId, setEditId] = useState<string | null>(null);
   const [editNombre, setEditNombre] = useState("");
+  // Coach cuyo desglose por mes está abierto (una a la vez).
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   function handleAdd() {
     const nombre = nuevo.trim();
@@ -590,64 +596,91 @@ function CoachesManager({
               Aún no tienes coaches. Agrega la primera abajo.
             </p>
           ) : (
-            coaches.map((c) => (
-              <div
-                key={c.id}
-                className="flex items-center gap-2 rounded-xl border border-border/70 bg-card px-3 py-2"
-              >
-                {editId === c.id ? (
-                  <>
-                    <input
-                      autoFocus
-                      value={editNombre}
-                      onChange={(e) => setEditNombre(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleRename(c.id);
-                        if (e.key === "Escape") setEditId(null);
-                      }}
-                      className="form-input flex-1 py-1.5 text-[13px]"
-                    />
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => handleRename(c.id)}
-                      className="shrink-0 rounded-lg bg-primary px-2.5 py-1.5 text-[12px] font-semibold text-primary-foreground disabled:opacity-60"
-                    >
-                      Guardar
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[12px] font-bold text-primary">
-                      {c.nombre.slice(0, 1).toUpperCase()}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-foreground">
-                      {c.nombre}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditId(c.id);
-                        setEditNombre(c.nombre);
-                      }}
-                      className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      aria-label={`Renombrar ${c.nombre}`}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => handleArchive(c.id, c.nombre)}
-                      className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-60"
-                      aria-label={`Archivar ${c.nombre}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </>
-                )}
-              </div>
-            ))
+            coaches.map((c) => {
+              const expanded = expandedId === c.id;
+              return (
+                <div
+                  key={c.id}
+                  className={cn(
+                    "rounded-xl border bg-card",
+                    expanded ? "border-primary/30" : "border-border/70"
+                  )}
+                >
+                  <div className="flex items-center gap-2 px-3 py-2">
+                    {editId === c.id ? (
+                      <>
+                        <input
+                          autoFocus
+                          value={editNombre}
+                          onChange={(e) => setEditNombre(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") handleRename(c.id);
+                            if (e.key === "Escape") setEditId(null);
+                          }}
+                          className="form-input flex-1 py-1.5 text-[13px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={pending}
+                          onClick={() => handleRename(c.id)}
+                          className="shrink-0 rounded-lg bg-primary px-2.5 py-1.5 text-[12px] font-semibold text-primary-foreground disabled:opacity-60"
+                        >
+                          Guardar
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedId((prev) => (prev === c.id ? null : c.id))
+                          }
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          aria-expanded={expanded}
+                        >
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[12px] font-bold text-primary">
+                            {c.nombre.slice(0, 1).toUpperCase()}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-foreground">
+                            {c.nombre}
+                          </span>
+                          <ChevronDown
+                            className={cn(
+                              "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                              expanded && "rotate-180"
+                            )}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditId(c.id);
+                            setEditNombre(c.nombre);
+                          }}
+                          className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                          aria-label={`Renombrar ${c.nombre}`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pending}
+                          onClick={() => handleArchive(c.id, c.nombre)}
+                          className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-60"
+                          aria-label={`Archivar ${c.nombre}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {expanded && editId !== c.id && (
+                    <CoachReport coachId={c.id} />
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
 
@@ -674,5 +707,128 @@ function CoachesManager({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Capitaliza la primera letra (para etiquetas de mes/día de Intl). */
+function capFirst(s: string): string {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+/** "junio de 2026" → "Junio 2026". */
+function monthLabel(year: number, month: number): string {
+  const d = new Date(year, month - 1, 1);
+  const s = d.toLocaleDateString("es-MX", { month: "long", year: "numeric" });
+  return capFirst(s.replace(" de ", " "));
+}
+
+/** "2026-06-16" → "Lun 16". */
+function dayLabel(fecha: string): string {
+  const [y, m, d] = fecha.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  const wd = dt.toLocaleDateString("es-MX", { weekday: "short" }).replace(".", "");
+  return `${capFirst(wd)} ${d}`;
+}
+
+/**
+ * Desglose por mes de las clases que dio una coach. Vive dentro del modal
+ * Coaches (al expandir una coach). Navega de mes en mes con ← →. La clase se
+ * infiere del día de la semana (WEEKLY_SCHEDULE), igual que en la agenda.
+ */
+function CoachReport({ coachId }: { coachId: string }) {
+  const now = new Date();
+  const [cursor, setCursor] = useState({
+    year: now.getFullYear(),
+    month: now.getMonth() + 1, // 1–12
+  });
+  const [rows, setRows] = useState<CoachClassRow[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    getCoachClasses(coachId, cursor.year, cursor.month)
+      .then((data) => {
+        if (active) setRows(data);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [coachId, cursor.year, cursor.month]);
+
+  function shiftMonth(delta: number) {
+    setCursor((prev) => {
+      const m0 = prev.month - 1 + delta; // 0-based
+      const year = prev.year + Math.floor(m0 / 12);
+      const month = ((m0 % 12) + 12) % 12 + 1;
+      return { year, month };
+    });
+  }
+
+  return (
+    <div className="border-t border-border/60 px-3 py-3">
+      {/* Navegación de mes */}
+      <div className="mb-2.5 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => shiftMonth(-1)}
+          className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-label="Mes anterior"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <span className="text-[13px] font-semibold text-foreground">
+          {monthLabel(cursor.year, cursor.month)}
+        </span>
+        <button
+          type="button"
+          onClick={() => shiftMonth(1)}
+          className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-label="Mes siguiente"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center py-4 text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="py-3 text-center text-[12.5px] text-muted-foreground">
+          Sin clases registradas este mes.
+        </p>
+      ) : (
+        <>
+          <p className="mb-2 text-[12.5px] font-semibold text-primary">
+            {rows.length} {rows.length === 1 ? "clase" : "clases"}
+          </p>
+          <ul className="space-y-1">
+            {rows.map((r) => {
+              const clase = inferClassByWeekday(r.fecha);
+              return (
+                <li
+                  key={`${r.fecha}-${r.hora}`}
+                  className="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 text-[12.5px]"
+                >
+                  <span className="w-14 shrink-0 font-semibold tabular-nums text-foreground">
+                    {dayLabel(r.fecha)}
+                  </span>
+                  <span className="w-12 shrink-0 tabular-nums text-muted-foreground">
+                    {r.hora}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-foreground/80">
+                    {clase ?? "—"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }

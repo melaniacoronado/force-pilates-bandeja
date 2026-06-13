@@ -176,3 +176,44 @@ export async function setSlotCoach(
   revalidatePath("/agenda");
   return { ok: true };
 }
+
+/** Una clase que dio una coach (slot asignado). */
+export interface CoachClassRow {
+  fecha: string; // YYYY-MM-DD
+  hora: string; // "HH:mm"
+}
+
+/**
+ * Clases (slots) que tiene asignada una coach en un mes concreto.
+ * `month` es 1–12. Devuelve ordenado por fecha y hora ascendente.
+ * La clase de cada slot se infiere del día de la semana en el cliente
+ * (WEEKLY_SCHEDULE), así que aquí solo devolvemos fecha+hora.
+ */
+export async function getCoachClasses(
+  coachId: string,
+  year: number,
+  month: number
+): Promise<CoachClassRow[]> {
+  if (!coachId || month < 1 || month > 12) return [];
+
+  const mm = String(month).padStart(2, "0");
+  const start = `${year}-${mm}-01`;
+  const lastDay = new Date(year, month, 0).getDate(); // día 0 del mes siguiente = último del actual
+  const end = `${year}-${mm}-${String(lastDay).padStart(2, "0")}`;
+
+  const supabase = createServiceClient();
+  const { data, error } = await supabase
+    .from("slot_coaches")
+    .select("fecha, hora")
+    .eq("coach_id", coachId)
+    .gte("fecha", start)
+    .lte("fecha", end)
+    .order("fecha", { ascending: true })
+    .order("hora", { ascending: true });
+
+  if (error) {
+    console.error("[agenda] getCoachClasses error:", error.message);
+    return [];
+  }
+  return (data ?? []) as CoachClassRow[];
+}

@@ -82,3 +82,15 @@ do $$ begin
   create policy "authenticated_read_slot_coaches" on slot_coaches
     for select to authenticated using (true);
 exception when duplicate_object then null; end $$;
+
+-- ── 4. Seed del roster inicial (Mel, 2026-06-13) ────────────────────────────
+-- Idempotente: NO usamos ON CONFLICT porque el índice de unicidad es PARCIAL
+-- (where activo) y eso no sirve como conflict target. Insertamos solo las que
+-- no existan ya como activas.
+insert into coaches (nombre)
+select x.nombre
+from (values ('Alexa'), ('Luz'), ('Nallely'), ('Fátima')) as x(nombre)
+where not exists (
+  select 1 from coaches c
+  where lower(c.nombre) = lower(x.nombre) and c.activo
+);
