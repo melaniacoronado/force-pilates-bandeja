@@ -86,8 +86,16 @@ function rowsToCsv(headers: string[], rows: Record<string, string>[]): string {
 
 /**
  * Selecciona una opción del filtro "Fecha de creación" por su etiqueta exacta.
+ *
+ * Devuelve `changed`: true solo si REALMENTE clickeó (el iframe se regenera con
+ * un token nuevo). Si el filtro ya estaba en el rango deseado, `changed=false` —
+ * el caller NO debe esperar un token "fresco" en ese caso (el actual ya es el
+ * correcto), porque el iframe no se regenera y la espera se agota en vano.
  */
-async function selectDateRange(page: Page, label: string): Promise<boolean> {
+async function selectDateRange(
+  page: Page,
+  label: string
+): Promise<{ ok: boolean; changed: boolean }> {
   try {
     // El trigger del filtro en FitTune (Vue) es <a id="toggle-ranges">
     // (confirmado por Mel en DevTools). Está en el documento PRINCIPAL — el grid
@@ -104,7 +112,7 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
         s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
       if (norm(current).includes(norm(label))) {
         console.log(`[fitune:clients] filtro de fecha ya estaba en "${label}" (sin tocar)`);
-        return true;
+        return { ok: true, changed: false };
       }
     } catch {
       // si no se pudo leer el trigger, seguimos con el flujo normal de abrir+clickear
@@ -148,7 +156,7 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
 
     if (!opened) {
       console.warn("[fitune:clients] no encontré el trigger del filtro de fecha");
-      return false;
+      return { ok: false, changed: false };
     }
     await page.waitForTimeout(700);
 
@@ -211,10 +219,10 @@ async function selectDateRange(page: Page, label: string): Promise<boolean> {
       );
       await page.keyboard.press("Escape").catch(() => undefined);
     }
-    return clicked;
+    return { ok: clicked, changed: clicked };
   } catch (e) {
     console.warn("[fitune:clients] selectDateRange falló (no bloqueante):", String(e));
-    return false;
+    return { ok: false, changed: false };
   }
 }
 
@@ -555,6 +563,15 @@ const MB_CARD = process.env.FITUNE_CONTACTS_CARD ?? "719";
 const MB_PARAMS =
   "%7B%22mes_de_cumplea%25C3%25B1os%22%3Anull%2C%22nombre%22%3Anull%2C%22correo%22%3Anull%2C%22segmento%22%3Anull%2C%22origen_de_prospecto%22%3Anull%2C%22estado_de_exenci%25C3%25B3n_de_responsabilidad%22%3Anull%2C%22compr%25C3%25B3_oferta_inicial%22%3Anull%2C%22membres%25C3%25ADas_activas%22%3Anull%7D";
 
+/** Suma days a un ISO YYYY-MM-DD usando aritmética de calendario local (sin TZ). */
+function addDaysISO(iso: string, days: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(
+    dt.getDate()
+  ).padStart(2, "0")}`;
+}
+
 /** Decodifica el `date_picker` del payload del JWT de embed (sin verificar firma). */
 function jwtDatePicker(token: string): string | null {
   try {
@@ -593,6 +610,14 @@ async function fetchContactsCsvViaMetabaseApi(
   let mbFrame: Frame | null = null;
   let lastToken: string | null = null;
   let lastFrame: Frame | null = null;
+
+  // Metabase puede correr la fecha del picker ±1 día (la interpreta en UTC), así
+  // que validamos con tolerancia de ±1 día en vez de igualdad exacta (mismo
+  // criterio que el sync de reservas).
+  const expectDates = expectDate
+    ? [expectDate, addDaysISO(expectDate, -1), addDaysISO(expectDate, 1)]
+    : null;
+
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline && !token) {
     for (const f of page.frames()) {
@@ -603,7 +628,8 @@ async function fetchContactsCsvViaMetabaseApi(
         lastToken = m[1];
         lastFrame = f;
         const dp = jwtDatePicker(m[1]);
-        const dateOk = !expectDate || (dp != null && dp.includes(expectDate));
+        const dateOk =
+          !expectDates || (dp != null && expectDates.some((d) => dp.includes(d)));
         const fresh = !avoidToken || m[1] !== avoidToken;
         if (dateOk && fresh) {
           token = m[1];
@@ -721,7 +747,7 @@ export async function fetchClientsCsvFromFitune(
     // Seleccionar el rango LO ANTES posible: el filtro (#toggle-ranges) está en
     // el shell de FitTune (carga rápido) y al cambiarlo el iframe de Metabase
     // carga UNA sola vez con el rango correcto → ahorra presupuesto.
-    await selectDateRange(page, range);
+    const rangeSel = await selectDateRange(page, range);
 
     // ── Camino rápido: pedir el CSV a la API de embed de Metabase ────────────
     // Evita renderizar/scrapear el grid (lo lento). Si funciona, salimos ya.
@@ -730,10 +756,15 @@ export async function fetchClientsCsvFromFitune(
     // El rango "Hoy" se traduce a date_picker = fecha de hoy en MX (la zona del
     // negocio). Para otros rangos no validamos fecha (expectDate = "").
     const expectDate = range === "Hoy" ? getMexicoToday() : "";
+    // Si el filtro NO se cambió (ya estaba en el rango deseado), el iframe no se
+    // regenera y el token nunca será "distinto" a tokenBefore → no exigir uno
+    // fresco (si no, esperaríamos 15s en vano y caeríamos al fallback). Solo
+    // exigimos token fresco cuando de verdad cambiamos el filtro.
+    const avoidToken = rangeSel.changed ? tokenBefore : null;
     const apiCsv = await fetchContactsCsvViaMetabaseApi(
       page,
       expectDate,
-      tokenBefore
+      avoidToken
     ).catch((e) => {
       console.warn("[fitune:clients] API de Metabase tiró excepción:", String(e));
       return null;
