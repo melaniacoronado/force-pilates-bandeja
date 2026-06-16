@@ -322,6 +322,17 @@ async function fetchCsvViaMetabaseApi(
   let mbFrame: Frame | null = null;
   let lastToken: string | null = null;
   let lastFrame: Frame | null = null;
+
+  // FitTune/Metabase corre la fecha del picker ±1 día (la interpreta en UTC),
+  // así que el dp del JWT NO coincide exacto con lo pedido (ej. pedimos
+  // 2026-05-02 y el token trae 2026-05-01). Validamos el INICIO del rango con
+  // tolerancia de ±1 día en vez de igualdad exacta — antes la igualdad exacta
+  // nunca pasaba, así que cada sync esperaba 15s y caía al fallback (con el
+  // riesgo de tomar un token de rango viejo si la sesión iba lenta).
+  const expectStarts = expectDp
+    ? new Set([expectDp, addDaysISO(expectDp, -1), addDaysISO(expectDp, 1)])
+    : null;
+
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline && !token) {
     for (const f of page.frames()) {
@@ -330,7 +341,8 @@ async function fetchCsvViaMetabaseApi(
         lastToken = m[1];
         lastFrame = f;
         const dp = jwtDatePicker(m[1]);
-        const dpOk = !expectDp || (dp != null && dp.includes(expectDp));
+        const dpStart = dp ? dp.split("~")[0] : null;
+        const dpOk = !expectStarts || (dpStart != null && expectStarts.has(dpStart));
         const fresh = !avoidToken || m[1] !== avoidToken;
         if (dpOk && fresh) {
           token = m[1];
