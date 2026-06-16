@@ -63,8 +63,14 @@ export function AgendaClient({
   lastSync: LastSyncInfo | null;
   coaches: Coach[];
 }) {
-  const [showPast, setShowPast] = useState(false);
+  // Día pasado abierto en el sheet de historial (null = cerrado).
+  const [pastFecha, setPastFecha] = useState<string | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
+
+  const selectedPastDay = useMemo(
+    () => (pastFecha ? pastDays.find((d) => d.fecha === pastFecha) ?? null : null),
+    [pastFecha, pastDays]
+  );
 
   // Roster local (el modal lo edita y se refleja al instante en los dropdowns).
   const [coaches, setCoaches] = useState<Coach[]>(initialCoaches);
@@ -115,6 +121,30 @@ export function AgendaClient({
           </button>
         </header>
 
+        {/* ── Historial: tira horizontal de días pasados (no empuja la agenda) ── */}
+        {pastDays.length > 0 && (
+          <div className="mb-5">
+            <div className="mb-2 flex items-center gap-1.5">
+              <History className="h-3.5 w-3.5 text-muted-foreground" />
+              <span className="text-[12.5px] font-semibold text-muted-foreground">
+                Historial
+              </span>
+              <span className="text-[11.5px] text-muted-foreground/70">
+                · {pastDays.length} {pastDays.length === 1 ? "día" : "días"}
+              </span>
+            </div>
+            <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6">
+              {pastDays.map((day) => (
+                <PastPill
+                  key={day.fecha}
+                  day={day}
+                  onClick={() => setPastFecha(day.fecha)}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="space-y-3">
           {days.map((day) => (
             <DayCard
@@ -127,49 +157,19 @@ export function AgendaClient({
           ))}
         </div>
 
-        {/* ── Reservas pasadas (colapsable, solo días con reservas) ── */}
-        {pastDays.length > 0 && (
-          <div className="mt-6">
-            <button
-              type="button"
-              onClick={() => setShowPast((v) => !v)}
-              className="flex w-full items-center gap-2.5 rounded-2xl border border-border/70 bg-card px-4 py-3 text-left transition-colors hover:bg-muted/40"
-              aria-expanded={showPast}
-            >
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-                <History className="h-4 w-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-[14px] font-semibold text-foreground">Reservas pasadas</p>
-                <p className="text-[12px] text-muted-foreground">
-                  {pastDays.length} {pastDays.length === 1 ? "día" : "días"} con reservas
-                </p>
-              </div>
-              <ChevronDown
-                className={cn(
-                  "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
-                  showPast && "rotate-180"
-                )}
-              />
-            </button>
-
-            {showPast && (
-              <div className="mt-3 space-y-3">
-                {pastDays.map((day) => (
-                  <DayCard
-                    key={day.fecha}
-                    day={day}
-                    coaches={coaches}
-                    overrides={overrides}
-                    setOverride={setOverride}
-                    past
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
       </main>
+
+      {/* ── Sheet de historial: muestra un día pasado sin sacar de la agenda ── */}
+      <PastSheet
+        pastDays={pastDays}
+        selectedDay={selectedPastDay}
+        selectedFecha={pastFecha}
+        onSelect={setPastFecha}
+        onClose={() => setPastFecha(null)}
+        coaches={coaches}
+        overrides={overrides}
+        setOverride={setOverride}
+      />
 
       <CoachesManager
         open={managerOpen}
@@ -178,6 +178,106 @@ export function AgendaClient({
         setCoaches={setCoaches}
       />
     </div>
+  );
+}
+
+/** Pill compacta de un día pasado para la tira de historial. */
+function PastPill({ day, onClick }: { day: AgendaDay; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex shrink-0 flex-col items-start gap-0.5 rounded-xl border border-border/70 bg-card px-3 py-2 text-left transition-all hover:bg-muted/50 active:scale-[0.97]"
+    >
+      <span className="text-[13px] font-bold leading-tight tracking-tight text-foreground">
+        {day.diaLabel}
+      </span>
+      <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+        {day.cerrado ? (
+          "Descanso"
+        ) : (
+          <>
+            <Users2 className="h-3 w-3" />
+            {day.totalReservados}
+          </>
+        )}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Sheet del historial. Mantiene el foco en la agenda actual (vive en una capa
+ * por encima) y permite saltar entre días pasados con la misma tira de pills.
+ */
+function PastSheet({
+  pastDays,
+  selectedDay,
+  selectedFecha,
+  onSelect,
+  onClose,
+  coaches,
+  overrides,
+  setOverride,
+}: {
+  pastDays: AgendaDay[];
+  selectedDay: AgendaDay | null;
+  selectedFecha: string | null;
+  onSelect: (fecha: string) => void;
+  onClose: () => void;
+  coaches: Coach[];
+  overrides: Record<string, CoachValue>;
+  setOverride: (key: string, val: CoachValue) => void;
+}) {
+  return (
+    <Dialog open={selectedDay !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[85vh] gap-3 overflow-y-auto p-5">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-[17px]">
+            <History className="h-4 w-4 text-muted-foreground" />
+            Reservas pasadas
+          </DialogTitle>
+          <DialogDescription>Toca un día para revisarlo.</DialogDescription>
+        </DialogHeader>
+
+        {/* Tira de días dentro del sheet para cambiar sin cerrarlo. */}
+        <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+          {pastDays.map((day) => {
+            const active = day.fecha === selectedFecha;
+            return (
+              <button
+                key={day.fecha}
+                type="button"
+                onClick={() => onSelect(day.fecha)}
+                className={cn(
+                  "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-semibold transition-colors",
+                  active
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-border/70 bg-card text-foreground/70 hover:bg-muted/50"
+                )}
+              >
+                {day.diaLabel}
+                {!day.cerrado && (
+                  <span className="text-[11px] font-normal opacity-70">
+                    · {day.totalReservados}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {selectedDay && (
+          <DayCard
+            day={selectedDay}
+            coaches={coaches}
+            overrides={overrides}
+            setOverride={setOverride}
+            past
+          />
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 

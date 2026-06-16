@@ -8,9 +8,10 @@
  * descarga dice "like in Metabase"). Camino principal: API de embed de Metabase
  * (leer el JWT del iframe → fetch del CSV), sin scrapear el grid.
  *
- * DIFERENCIA con contactos: la agenda necesita ver el FUTURO (próximos N días).
- * El filtro "Fecha de la clase" solo tiene presets hacia atrás (Hoy, Ayer, …),
- * así que para un rango futuro hay que usar "Fechas específicas" y manejar el
+ * DIFERENCIA con contactos: la agenda necesita ver el FUTURO (próximos N días)
+ * Y el historial (PAST_RANGE_DAYS hacia atrás para "Reservas pasadas"). El filtro
+ * "Fecha de la clase" solo tiene presets hacia atrás (Hoy, Ayer, …), así que para
+ * un rango pasado→futuro hay que usar "Fechas específicas" y manejar el
  * date-picker custom (clic día inicio → día fin → Aplicar). El rango va LOCKED
  * dentro del JWT de Metabase (igual que el date_picker de contactos), por eso no
  * basta con cambiar el query — hay que regenerar el iframe vía el picker.
@@ -34,6 +35,9 @@ const REPORT_PATH = "/app/bookings";
 
 /** Cuántos días hacia adelante trae el sync (incluye hoy). Override por env. */
 const RANGE_DAYS = Number.parseInt(process.env.FITUNE_BOOKINGS_RANGE_DAYS ?? "14", 10);
+/** Cuántos días hacia ATRÁS trae el sync (historial de /agenda). Debe cubrir el
+ *  PAST_DAYS de la página de agenda (hoy 45). Override por env. */
+const PAST_RANGE_DAYS = Number.parseInt(process.env.FITUNE_BOOKINGS_PAST_DAYS ?? "45", 10);
 
 // IDs de Metabase del reporte de reservas (capturados del request real de Mel,
 // 2026-06-10). dashcard=401, card=378, dashboard=75, provider=23353. Estables;
@@ -123,6 +127,75 @@ function flatpickrAria(iso: string): string {
   return `${Month} ${d}, ${y}`; // ej "Junio 10, 2026"
 }
 
+/**
+ * Lee el mes/año que flatpickr muestra ahora mismo. Soporta el dropdown de mes
+ * (`select.flatpickr-monthDropdown-months`) y el span `.cur-month`. Devuelve el
+ * mes 1-based; null si no se pudo leer (el caller cae a navegación a ciegas).
+ */
+async function readShownMonth(page: Page): Promise<{ y: number; m: number } | null> {
+  return page
+    .evaluate((monthNames: string[]) => {
+      const cal = document.querySelector(".flatpickr-calendar");
+      if (!cal) return null;
+      const yEl = cal.querySelector("input.cur-year") as HTMLInputElement | null;
+      const y = yEl ? parseInt(yEl.value, 10) : NaN;
+      let m = NaN;
+      const sel = cal.querySelector(
+        "select.flatpickr-monthDropdown-months"
+      ) as HTMLSelectElement | null;
+      if (sel && sel.value !== "") m = parseInt(sel.value, 10) + 1;
+      else if (sel) m = sel.selectedIndex + 1;
+      else {
+        const span = cal.querySelector(".cur-month");
+        const t = (span?.textContent || "")
+          .normalize("NFD")
+          .replace(/[̀-ͯ]/g, "")
+          .toLowerCase()
+          .trim();
+        const idx = monthNames.indexOf(t);
+        if (idx >= 0) m = idx + 1;
+      }
+      if (!Number.isFinite(y) || !Number.isFinite(m)) return null;
+      return { y, m };
+    }, SPANISH_MONTH_NAMES)
+    .catch(() => null);
+}
+
+/**
+ * Clickea un día en flatpickr navegando en la dirección correcta (prev/next)
+ * según el mes mostrado vs el objetivo. Soporta fechas pasadas Y futuras
+ * (la versión vieja solo iba hacia adelante y no alcanzaba el historial).
+ * Primero intenta clickear el día visible (cubre el modo de 2 meses); si no
+ * está, navega por el delta de meses. Excluye las celdas de relleno de meses
+ * vecinos (`prevMonthDay`/`nextMonthDay`) para no clickear un duplicado.
+ */
+async function clickFlatpickrDay(
+  page: Page,
+  iso: string,
+  label: string
+): Promise<boolean> {
+  const aria = flatpickrAria(iso);
+  const [ty, tm] = iso.split("-").map(Number);
+  for (let i = 0; i < 14; i++) {
+    const day = page.locator(
+      `.flatpickr-day[aria-label="${aria}"]:not(.flatpickr-disabled):not(.prevMonthDay):not(.nextMonthDay)`
+    );
+    if (await day.first().isVisible().catch(() => false)) {
+      await day.first().click({ timeout: 4_000 });
+      return true;
+    }
+    const shown = await readShownMonth(page);
+    const dir =
+      shown && (ty - shown.y) * 12 + (tm - shown.m) < 0
+        ? ".flatpickr-prev-month"
+        : ".flatpickr-next-month";
+    await page.locator(dir).first().click({ timeout: 3_000 }).catch(() => undefined);
+    await page.waitForTimeout(350);
+  }
+  console.warn(`[fitune:reservations] no encontré el día (${label}) aria="${aria}"`);
+  return false;
+}
+
 async function selectSpecificRange(
   page: Page,
   startISO: string,
@@ -174,35 +247,15 @@ async function selectSpecificRange(
     await cal.first().waitFor({ state: "visible", timeout: 12_000 });
     console.log("[fitune:reservations] flatpickr visible");
 
-    // 3. Clickear día inicio y fin por aria-label exacto (nav de mes si hace falta).
+    // 3. Clickear día inicio (puede ser pasado) y fin (futuro) por aria-label
+    //    exacto, navegando prev/next según el mes mostrado.
     const targets: ReadonlyArray<readonly [string, string]> = [
       [startISO, "inicio"],
       [endISO, "fin"],
     ];
     for (const [iso, label] of targets) {
-      const aria = flatpickrAria(iso);
-      let clicked = false;
-      for (let nav = 0; nav < 3; nav++) {
-        const day = page.locator(
-          `.flatpickr-day[aria-label="${aria}"]:not(.flatpickr-disabled)`
-        );
-        if (await day.first().isVisible().catch(() => false)) {
-          await day.first().click({ timeout: 4_000 });
-          clicked = true;
-          break;
-        }
-        // No visible en el mes mostrado → avanzar un mes.
-        await page
-          .locator(".flatpickr-next-month")
-          .first()
-          .click({ timeout: 3_000 })
-          .catch(() => undefined);
-        await page.waitForTimeout(400);
-      }
-      if (!clicked) {
-        console.warn(`[fitune:reservations] no encontré el día (${label}) aria="${aria}"`);
-        return false;
-      }
+      const ok = await clickFlatpickrDay(page, iso, label);
+      if (!ok) return false;
       await page.waitForTimeout(300);
     }
 
@@ -392,9 +445,11 @@ export async function fetchReservationsCsvFromFitune(): Promise<string> {
 
     const tokenBefore = await readIframeToken(page);
 
-    // Rango futuro: hoy (MX) → hoy + (RANGE_DAYS - 1).
-    const startISO = getMexicoToday();
-    const endISO = addDaysISO(startISO, Math.max(0, RANGE_DAYS - 1));
+    // Rango: hoy − PAST_RANGE_DAYS (historial) → hoy + (RANGE_DAYS − 1) (futuro).
+    // Cubre tanto la agenda futura como las "Reservas pasadas" de /agenda.
+    const todayISO = getMexicoToday();
+    const startISO = addDaysISO(todayISO, -Math.max(0, PAST_RANGE_DAYS));
+    const endISO = addDaysISO(todayISO, Math.max(0, RANGE_DAYS - 1));
 
     const rangeOk = await selectSpecificRange(page, startISO, endISO);
     if (!rangeOk) {

@@ -22,7 +22,7 @@ const DAYS = 14;
 /** Cuántos días hacia atrás traemos para "Reservas pasadas" (solo los que
  *  tengan reservas se muestran). El sync trae 14 días futuros, que al pasar el
  *  tiempo quedan como historial — por eso hay data pasada disponible. */
-const PAST_DAYS = 14;
+const PAST_DAYS = 45;
 
 function addDaysISO(iso: string, days: number): string {
   const [y, m, d] = iso.split("-").map(Number);
