@@ -133,7 +133,7 @@ export function AgendaClient({
                 · {pastDays.length} {pastDays.length === 1 ? "día" : "días"}
               </span>
             </div>
-            <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6">
+            <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 pr-1">
               {pastDays.map((day) => (
                 <PastPill
                   key={day.fecha}
