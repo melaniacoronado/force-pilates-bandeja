@@ -2,7 +2,7 @@
 -- capturado manualmente desde la laptop de Mel, para que Vercel arranque ya logueado
 -- en admin.fitune.io y evite el challenge de Cloudflare Turnstile.
 --
--- Una sola row (id = 1) que se hace UPSERT cada vez que se re-captura
+-- Una sola row (id = 1) que se hace UPSERT cada vez que se re-captura.
 
 create table if not exists public.fitune_sessions (
   id          int         primary key default 1,

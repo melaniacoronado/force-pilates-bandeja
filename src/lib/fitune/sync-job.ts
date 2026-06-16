@@ -182,6 +182,7 @@ interface SyncJobRow {
   credits_ticks: number;
   result: JobResult;
   created_at: string;
+  trigger: string | null;
 }
 
 // Tope de pared: si un job lleva más de esto corriendo (ej. reintentos que nunca
@@ -196,7 +197,7 @@ export async function advanceSyncJob(jobId: string): Promise<{ done: boolean }> 
   const supabase = createServiceClient();
   const { data: job } = await supabase
     .from("sync_jobs")
-    .select("id, status, step, round_since, credits_r0, credits_ticks, result, created_at")
+    .select("id, status, step, round_since, credits_r0, credits_ticks, result, created_at, trigger")
     .eq("id", jobId)
     .single();
   const j = job as SyncJobRow | null;
@@ -335,13 +336,25 @@ export async function advanceSyncJob(jobId: string): Promise<{ done: boolean }> 
     .eq("id", jobId);
 
   if (done) {
-    await sendJobFinishedPush(result).catch(() => undefined);
+    await sendJobFinishedPush(result, j.trigger).catch(() => undefined);
   }
   return { done };
 }
 
-/** Push de "sincronización terminada" a TODOS (con o sin cambios). */
-async function sendJobFinishedPush(result: JobResult): Promise<void> {
+/**
+ * Push de "sincronización terminada".
+ *
+ * `trigger='scheduled'` (cron horario) = SILENCIOSO salvo que haya algo que
+ * reportar: decisión de Mel 2026-06-16 — el sync automático corre cada hora, así
+ * que un push de "ya estás al día" cada vez serían ~24 al día. Para automáticos
+ * solo notificamos si entraron cambios o si falló todo. El sync MANUAL (botón)
+ * sí avisa siempre, para dar feedback de que el botón hizo algo.
+ */
+async function sendJobFinishedPush(
+  result: JobResult,
+  trigger: string | null
+): Promise<void> {
+  const isScheduled = trigger === "scheduled";
   const cChanged = (result.clientes?.inserted ?? 0) + (result.clientes?.updated ?? 0);
   const mChanged = (result.membresias?.inserted ?? 0) + (result.membresias?.updated ?? 0);
   const rChanged = (result.reservas?.inserted ?? 0) + (result.reservas?.updated ?? 0);
@@ -357,6 +370,7 @@ async function sendJobFinishedPush(result: JobResult): Promise<void> {
     Boolean
   ).length;
 
+  // Fallo total: siempre alertamos a admins (manual o automático).
   if (partsCount > 0 && failed.length === partsCount) {
     await sendPushToAdmins({
       title: "⚠️ Sync con problemas",
@@ -366,6 +380,8 @@ async function sendJobFinishedPush(result: JobResult): Promise<void> {
   }
 
   if (cChanged === 0 && mChanged === 0 && rChanged === 0 && crChanged === 0 && failed.length === 0) {
+    // Sin cambios y sin fallos: el automático NO molesta; el manual sí confirma.
+    if (isScheduled) return;
     await sendPushToFatima({
       title: "✅ Sincronización terminada",
       body: "Sin cambios nuevos — ya estás al día.",
