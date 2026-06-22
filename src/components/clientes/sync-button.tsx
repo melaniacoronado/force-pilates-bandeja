@@ -42,40 +42,106 @@ interface SyncResult {
   creditos: PartSummary | null;
 }
 
-// El panel de resultados se PERSISTE en localStorage para que sobreviva a
-// cambios de página / reload — solo se cierra cuando Mel pica la ✕.
-const SYNC_RESULT_KEY = "force_sync_result_v1";
+// ─── Aviso de resultados: COMPARTIDO (del servidor) ──────────────────────────
+// El contenido del aviso ("X nuevas · Y actualizadas" + nombres) NO se guarda en
+// localStorage del dispositivo que corrió el sync: se lee del SERVIDOR (último
+// `sync_jobs` terminado). Así TODOS los usuarios ven el mismo aviso, incluido
+// cuando el sync corre SOLO (cron horario) y ningún navegador estaba sondeando.
+//
+// Lo ÚNICO local por dispositivo es el id del job que cada quien CERRÓ: si Fátima
+// pica la ✕ en su celular, solo se cierra ahí; en el de Mel sigue. Y como cada
+// corrida genera un id nuevo, el aviso reaparece para todos en el siguiente sync.
+interface FinishedJob {
+  id: string;
+  status: "done" | "error";
+  result: SyncResult;
+}
 
-function loadPersistedResult(): SyncResult | null {
+// Último job terminado a NIVEL DE MÓDULO: sobrevive a navegación entre páginas y
+// a los remontes por revalidatePath (mismo contexto JS). Las instancias montadas
+// lo leen vía el evento de abajo.
+const LATEST_JOB_EVENT = "force-sync-latest-job";
+let latestJob: FinishedJob | null = null;
+
+function readLatestJob(): FinishedJob | null {
+  return latestJob;
+}
+function setLatestJob(j: FinishedJob | null): void {
+  latestJob = j;
+  try {
+    window.dispatchEvent(new CustomEvent(LATEST_JOB_EVENT));
+  } catch {
+    // entornos sin CustomEvent — no es crítico.
+  }
+}
+
+// Mapea el `result` crudo de un row de sync_jobs al shape que pinta el panel.
+function jobResultToSyncResult(
+  raw: {
+    clientes?: PartSummary | null;
+    membresias?: PartSummary | null;
+    reservas?: PartSummary | null;
+    creditos?: PartSummary | null;
+  } | null,
+  at: number
+): SyncResult {
+  const r = raw ?? {};
+  return {
+    at,
+    clientes: r.clientes ?? null,
+    membresias: r.membresias ?? null,
+    reservas: r.reservas ?? null,
+    creditos: r.creditos ?? null,
+  };
+}
+
+// Lee del servidor el último job done/error y lo publica al módulo. Se llama al
+// montar y cada vez que Realtime avisa que un job terminó (incluido el
+// automático, que ningún navegador estaba sondeando). Decisión de Mel 2026-06-22:
+// se asoma SIEMPRE, en cada corrida (incluido "sin cambios"), como señal de que
+// el sync sigue vivo. El dismissal es por dispositivo (id del job cerrado).
+async function fetchLatestFinishedJob(): Promise<void> {
+  const sb = pollSupabase ?? (pollSupabase = createClient());
+  const { data } = await sb
+    .from("sync_jobs")
+    .select("id, status, result, updated_at")
+    .in("status", ["done", "error"])
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!data) return;
+  const row = data as unknown as {
+    id: string;
+    status: string;
+    result: SyncJobRow["result"];
+    updated_at: string;
+  };
+  setLatestJob({
+    id: row.id,
+    status: row.status === "error" ? "error" : "done",
+    result: jobResultToSyncResult(row.result, new Date(row.updated_at).getTime()),
+  });
+}
+
+// ─── Dismissal POR DISPOSITIVO ───────────────────────────────────────────────
+// Guardamos el id del último job que ESTE dispositivo cerró. El panel se muestra
+// mientras el job más reciente del servidor sea distinto al cerrado aquí.
+const DISMISSED_JOB_KEY = "force_sync_dismissed_job_id";
+
+function loadDismissedJobId(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(SYNC_RESULT_KEY);
-    return raw ? (JSON.parse(raw) as SyncResult) : null;
+    return window.localStorage.getItem(DISMISSED_JOB_KEY);
   } catch {
     return null;
   }
 }
-
-// Evento in-page para avisar a CUALQUIER instancia montada de SyncButton que el
-// resultado persistido cambió. Necesario porque los server actions del sync
-// llaman revalidatePath() a mitad de la corrida, lo que REMONTA el SyncButton:
-// el onClick original queda en la instancia vieja (desmontada) y su setResult se
-// pierde. Con este evento, la instancia viva se entera y refleja el último
-// resultado sin depender de ese closure.
-const SYNC_RESULT_EVENT = "force-sync-result";
-
-function persistResult(r: SyncResult | null): void {
+function saveDismissedJobId(id: string): void {
   if (typeof window === "undefined") return;
   try {
-    if (r) window.localStorage.setItem(SYNC_RESULT_KEY, JSON.stringify(r));
-    else window.localStorage.removeItem(SYNC_RESULT_KEY);
+    window.localStorage.setItem(DISMISSED_JOB_KEY, id);
   } catch {
     // localStorage lleno / bloqueado — no es crítico.
-  }
-  try {
-    window.dispatchEvent(new CustomEvent(SYNC_RESULT_EVENT));
-  } catch {
-    // entornos sin CustomEvent — no es crítico.
   }
 }
 
@@ -213,14 +279,13 @@ async function pollJobOnce(): Promise<void> {
     return;
   }
 
-  // done | error → mostrar resultado y cerrar.
-  const r = job.result ?? {};
-  persistResult({
-    at: Date.now(),
-    clientes: r.clientes ?? null,
-    membresias: r.membresias ?? null,
-    reservas: r.reservas ?? null,
-    creditos: r.creditos ?? null,
+  // done | error → publicar el job terminado (compartido) y cerrar el sondeo.
+  // El panel se alimenta de aquí Y de fetchLatestFinishedJob (Realtime), así que
+  // el dispositivo que corrió el sync lo ve al instante y los demás vía Realtime.
+  setLatestJob({
+    id: job.id,
+    status: job.status === "error" ? "error" : "done",
+    result: jobResultToSyncResult(job.result, Date.now()),
   });
   if (job.status === "error") {
     toast.error("La sincronización falló. Revisa el panel de resultados.");
@@ -297,8 +362,10 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const [local, setLocal] = useState<{ status: "success" | "error"; at: number } | null>(
     () => readLastFinish()
   );
-  // Resultado detallado de la última corrida, para el panel fijo.
-  const [result, setResult] = useState<SyncResult | null>(null);
+  // Último job TERMINADO (compartido, del servidor) + el id que ESTE dispositivo
+  // cerró. El panel se muestra mientras el job más reciente ≠ el cerrado aquí.
+  const [job, setJob] = useState<FinishedJob | null>(() => readLatestJob());
+  const [dismissedId, setDismissedId] = useState<string | null>(() => loadDismissedJobId());
   // La barra, el estado "corriendo" y el resultado viven en el store de módulo,
   // así sobreviven a navegar entre páginas y a los remontes por revalidatePath.
   // Aquí solo nos re-renderizamos cuando el store emite.
@@ -323,20 +390,47 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const prog = readProgress();
   const running = readRunning() || isPending;
 
-  // Reflejar SIEMPRE el último resultado persistido: al montar (cambios de
-  // página), cuando otra instancia lo guarda a mitad del sync (evento in-page
-  // disparado por persistResult tras un revalidatePath/remonte), y cuando otra
-  // pestaña lo cambia (evento 'storage'). Así el panel se actualiza en sitio sin
-  // tener que cambiar de página.
+  // El panel se alimenta del último job TERMINADO del servidor (compartido). Nos
+  // re-renderizamos cuando el módulo lo actualiza (evento in-page), leemos el
+  // estado inicial del servidor al montar, y nos suscribimos a Realtime para
+  // asomar el aviso EN VIVO en cuanto un job termina — aunque el sync haya corrido
+  // solo (cron) sin que este navegador lo disparara.
   useEffect(() => {
-    const apply = () => setResult(loadPersistedResult());
-    apply(); // lectura inicial al montar
-    window.addEventListener(SYNC_RESULT_EVENT, apply);
-    window.addEventListener("storage", apply);
+    const onLatest = () => setJob(readLatestJob());
+    window.addEventListener(LATEST_JOB_EVENT, onLatest);
+    void fetchLatestFinishedJob();
+
+    const sb = createClient();
+    const channel = sb
+      .channel("sync_jobs_finished")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "sync_jobs" },
+        (payload) => {
+          const status = (payload.new as { status?: string } | null)?.status;
+          if (status === "done" || status === "error") {
+            void fetchLatestFinishedJob();
+            // Refrescar los datos de la página (lista de clientes/agenda) para que
+            // el dispositivo pasivo no quede desfasado tras un sync automático.
+            startTransition(() => router.refresh());
+          }
+        }
+      )
+      .subscribe();
+
     return () => {
-      window.removeEventListener(SYNC_RESULT_EVENT, apply);
-      window.removeEventListener("storage", apply);
+      window.removeEventListener(LATEST_JOB_EVENT, onLatest);
+      sb.removeChannel(channel);
     };
+  }, [router, startTransition]);
+
+  // El id de job cerrado es POR DISPOSITIVO (localStorage). Lo leemos al montar y
+  // escuchamos 'storage' por si se cierra en otra pestaña del mismo navegador.
+  useEffect(() => {
+    const apply = () => setDismissedId(loadDismissedJobId());
+    apply();
+    window.addEventListener("storage", apply);
+    return () => window.removeEventListener("storage", apply);
   }, []);
 
   const effective: LastSyncInfo | null = local
@@ -417,12 +511,14 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
         </div>
       )}
 
-      {result && (
+      {job && job.id !== dismissedId && (
         <SyncResultPanel
-          result={result}
+          result={job.result}
           onClose={() => {
-            setResult(null);
-            persistResult(null);
+            // Cierre POR DISPOSITIVO: solo se oculta aquí; otros usuarios lo
+            // siguen viendo, y el aviso reaparece en el próximo sync (id nuevo).
+            saveDismissedJobId(job.id);
+            setDismissedId(job.id);
           }}
         />
       )}
