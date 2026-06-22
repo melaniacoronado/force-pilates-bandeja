@@ -31,11 +31,10 @@
  *     9:17 AM"), no DD/MM/YYYY.
  *   · Método de pago incluye "Stripe" (= tarjeta) y "Transferencia Bancaria".
  *
- * RANGO DE FECHA: usamos "12 meses anteriores" (el preset más amplio del dropdown)
- * para traer TODO el historial — el sync filtra a Estado=Activo en código. El
- * estudio abrió en sep-2025, así que 12 meses cubre todo. Si algún día hay
- * membresías activas con "Fecha de compra" > 12 meses, subir a "Fechas
- * específicas" o usar FITUNE_MEMBERSHIPS_RANGE.
+ * RANGO DE FECHA: usamos "30 días anteriores". El dropdown filtra por "Fecha de
+ * compra"; como las membresías duran máximo 1 mes y cada compra/renovación es una
+ * FILA NUEVA (confirmado con Mel 2026-06-21), toda activa se compró en los últimos
+ * ~30 días. El sync filtra a Estado=Activo en código. Override: FITUNE_MEMBERSHIPS_RANGE.
  *
  * Por qué Browserbase: admin.fitune.io está tras Cloudflare Turnstile con
  * cf_clearance atado a IP residencial. Browserbase pasa el Cloudflare para leer el
@@ -51,8 +50,14 @@ import { gotoWithRetry } from "./nav";
 const BASE = "https://admin.fitune.io/admin";
 const REPORT_PATH = "/app/custom-reports/memberships-and-packs";
 
-/** Rango de fecha por defecto: el preset más amplio (traemos todo, filtramos en código). */
-const DEFAULT_RANGE = process.env.FITUNE_MEMBERSHIPS_RANGE ?? "12 meses anteriores";
+/**
+ * Rango de fecha por defecto = "30 días anteriores".
+ * El dropdown filtra por "Fecha de compra". Como las membresías duran máximo 1 mes
+ * y cada renovación/compra genera una FILA NUEVA (confirmado con Mel 2026-06-21),
+ * toda membresía activa se compró dentro de los últimos ~30 días → 30 días las
+ * pesca todas sin arrastrar las ~132 canceladas que el sync descarta igual.
+ */
+const DEFAULT_RANGE = process.env.FITUNE_MEMBERSHIPS_RANGE ?? "30 días anteriores";
 
 /** Opciones exactas del dropdown de fecha (mismas que el reporte de contactos). */
 const KNOWN_RANGES = [
@@ -178,7 +183,7 @@ async function selectDateRange(
           .trim();
       const t = norm(target);
       // Matcheo tolerante: además del exacto aceptamos por las 2 primeras palabras
-      // del target (ej. "12 meses") para pescar la opción aunque cambie el sufijo.
+      // del target (ej. "30 dias") para pescar la opción aunque cambie el sufijo.
       const loose = t.split(" ").slice(0, 2).join(" ");
       const matches = (raw: string): boolean => {
         const o = norm(raw);
