@@ -1,12 +1,21 @@
 /**
  * sync-memberships.ts
  * Toma el CSV del reporte "Membresías y packs" de FitTune
- *   (/admin/app/user_partner_memberships → botón Exportar)
+ *   (/admin/app/custom-reports/memberships-and-packs → API de embed de Metabase;
+ *    ver export-memberships.ts)
  * y refleja las membresías ACTIVAS en la tabla `memberships` de Supabase.
  *
+ * ⚠️ 2026-06-21: FitTune migró el reporte a Metabase embebido. Cambió el formato
+ * del CSV (los maneja este parser):
+ *   · Estado ahora es "Activo"/"Cancelado" (antes "Activa"/"Cancelada").
+ *   · Las fechas vienen en formato largo español ("Miércoles, 17 de Junio de 2026
+ *     9:17 AM") en "Inicio del último ciclo" / "Finalización del último ciclo",
+ *     no DD/MM/YYYY ni "Fecha de inicio".
+ *   · Método de pago incluye "Stripe" (= tarjeta) y "Transferencia Bancaria".
+ *
  * Decisiones con Mel (2026-06-09):
- *  - Alcance: SOLO filas con Estado="Activa" (las canceladas son historial con
- *    precios viejos inconsistentes y no aparecerían como activas igual).
+ *  - Alcance: SOLO filas con Estado="Activo"/"Activa" (las canceladas son
+ *    historial con precios viejos inconsistentes y no aparecerían como activas).
  *  - El reporte casi nunca trae el nombre del paquete (137/168 vienen como "-")
  *    ni el conteo de sesiones, así que DEDUCIMOS:
  *      · paquete  ← por el precio (columna "Ganancia") vía PACKAGE_PRICES inverso;
@@ -107,12 +116,14 @@ function detectColumns(headers: string[]): ColumnMap {
       map.estado = h;
       continue;
     }
-    // "Fecha de inicio del último ciclo" (preferida sobre "Fecha de compra").
-    if (!map.fechaInicio && n.includes("fecha") && n.includes("inicio")) {
+    // "Inicio del último ciclo" (formato nuevo) o "Fecha de inicio…" (formato
+    // viejo). Preferida sobre "Fecha de compra" (que NO trae "inicio").
+    if (!map.fechaInicio && n.includes("inicio")) {
       map.fechaInicio = h;
       continue;
     }
-    if (!map.fechaFin && n.includes("fecha") && n.includes("fin")) {
+    // "Finalización del último ciclo" (nuevo) o "Fecha de fin…" (viejo).
+    if (!map.fechaFin && (n.includes("finaliz") || (n.includes("fecha") && n.includes("fin")))) {
       map.fechaFin = h;
       continue;
     }
@@ -148,10 +159,11 @@ function parsePrice(raw: string | undefined): number | null {
 /** Mapea el texto del método de pago de FitTune al enum payment_method. */
 function mapPaymentMethod(raw: string | undefined): PaymentMethod {
   const n = raw ? normName(raw) : "";
-  if (n.includes("tarjeta")) return "Tarjeta";
-  if (n.includes("transferencia")) return "Transferencia";
+  // "Stripe" = procesador de tarjeta (el más común en el reporte nuevo).
+  if (n.includes("tarjeta") || n.includes("stripe")) return "Tarjeta";
+  if (n.includes("transferencia")) return "Transferencia"; // "Transferencia Bancaria"
   if (n.includes("efectivo")) return "Efectivo";
-  // "Gratis" u otros raros (no aparecen en Activas) — fallback neutro.
+  // "Gratis"/"PayPal" u otros raros — fallback neutro.
   return "Efectivo";
 }
 
@@ -181,6 +193,37 @@ function parseDateDMY(raw: string | undefined): string | null {
   if (Number(mm) < 1 || Number(mm) > 12 || Number(dd) < 1 || Number(dd) > 31)
     return null;
   return `${y}-${mm}-${dd}`;
+}
+
+/** Meses en español (sin acentos, minúsculas) → número de mes. */
+const ES_MONTHS: Record<string, number> = {
+  enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6,
+  julio: 7, agosto: 8, septiembre: 9, setiembre: 9, octubre: 10,
+  noviembre: 11, diciembre: 12,
+};
+
+/**
+ * Formato largo del reporte nuevo (Metabase):
+ *   "Miércoles, 17 de Junio de 2026 9:17 AM" → "2026-06-17".
+ * Tolerante al día de la semana, la hora, AM/PM y acentos. null si no parsea.
+ */
+function parseDateLongEs(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const s = stripAccents(raw).toLowerCase();
+  const m = s.match(/(\d{1,2})\s+de\s+([a-z]+)\s+de\s+(\d{4})/);
+  if (!m) return null;
+  const [, d, monthName, y] = m;
+  const mo = ES_MONTHS[monthName];
+  if (!mo) return null;
+  const dd = d.padStart(2, "0");
+  const mm = String(mo).padStart(2, "0");
+  if (Number(dd) < 1 || Number(dd) > 31) return null;
+  return `${y}-${mm}-${dd}`;
+}
+
+/** Parsea una fecha de membresía probando formato largo (nuevo) y DD/MM/YYYY (viejo). */
+function parseMembershipDate(raw: string | undefined): string | null {
+  return parseDateLongEs(raw) ?? parseDateDMY(raw);
 }
 
 const isNA = (v: string | undefined) =>
@@ -256,7 +299,8 @@ export async function syncMembershipsFromCsv(
   const parsed: ActiveMembership[] = [];
   for (const obj of objects) {
     const estado = normName(obj[cols.estado] ?? "");
-    if (estado !== "activa") {
+    // Reporte nuevo: "Activo"; reporte viejo: "Activa". Aceptamos ambos.
+    if (!estado.startsWith("activ")) {
       skipReasons.noActiva++;
       continue;
     }
@@ -283,14 +327,14 @@ export async function syncMembershipsFromCsv(
       continue;
     }
 
-    const fechaInicio = parseDateDMY(
+    const fechaInicio = parseMembershipDate(
       cols.fechaInicio ? obj[cols.fechaInicio] : undefined
     );
     if (!fechaInicio) {
       skipReasons.sinFechaInicio++;
       continue;
     }
-    const fechaFin = parseDateDMY(
+    const fechaFin = parseMembershipDate(
       cols.fechaFin ? obj[cols.fechaFin] : undefined
     );
 
