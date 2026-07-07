@@ -33,7 +33,7 @@ import {
   type CreditsSyncRunSummary,
 } from "@/lib/fitune/run-credits-sync";
 import { sendPushToAdmins, sendPushToFatima } from "@/lib/push";
-import { startSyncJob, kickTick } from "@/lib/fitune/sync-job";
+import { startSyncJob, kickTick, cancelRunningSyncJobs } from "@/lib/fitune/sync-job";
 
 /**
  * Arranca el sync EN SEGUNDO PLANO (servidor). Crea el job y dispara el 1er
@@ -48,6 +48,16 @@ export async function startBackgroundSync(): Promise<{ jobId: string | null }> {
     await kickTick(jobId);
   }
   return { jobId };
+}
+
+/**
+ * Cancela el sync en curso (lo marca 'cancelled' en el servidor). El botón
+ * "Cancelar" la llama; el resto lo detecta al sondear el row. Devuelve cuántos
+ * jobs se cancelaron (0 si ya no había ninguno corriendo).
+ */
+export async function cancelBackgroundSync(): Promise<{ cancelled: number }> {
+  const cancelled = await cancelRunningSyncJobs();
+  return { cancelled };
 }
 
 /** Paso 1: solo clientes. notify=false (la push combinada va en el paso 3). */

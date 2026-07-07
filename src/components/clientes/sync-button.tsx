@@ -15,7 +15,7 @@ import { RefreshCw, X, Check, AlertTriangle, Users, CreditCard, CalendarDays, Co
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { es } from "date-fns/locale";
-import { startBackgroundSync } from "@/app/clientes/sync-actions";
+import { startBackgroundSync, cancelBackgroundSync } from "@/app/clientes/sync-actions";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -279,6 +279,21 @@ async function pollJobOnce(): Promise<void> {
     return;
   }
 
+  // cancelled → cierre NEUTRAL: no es un fallo. Limpiamos la barra y avisamos con
+  // un toast informativo, sin panel de resultados ni estado de error. Lo detectan
+  // también los dispositivos pasivos que estaban sondeando la misma corrida.
+  if (job.status === "cancelled") {
+    toast("Sincronización cancelada");
+    progClear();
+    stopPolling();
+    try {
+      window.dispatchEvent(new CustomEvent(SYNC_DONE_EVENT));
+    } catch {
+      // sin CustomEvent — no es crítico.
+    }
+    return;
+  }
+
   // done | error → publicar el job terminado (compartido) y cerrar el sondeo.
   // El panel se alimenta de aquí Y de fetchLatestFinishedJob (Realtime), así que
   // el dispositivo que corrió el sync lo ve al instante y los demás vía Realtime.
@@ -356,6 +371,33 @@ async function triggerSync(): Promise<void> {
   startPolling(jobId);
 }
 
+// ── Cancelación ──────────────────────────────────────────────────────────────
+// Marca el job 'cancelled' en el servidor. No detenemos el sondeo aquí: dejamos
+// que pollJobOnce lea el nuevo status y cierre en neutro (toast "cancelada" +
+// barra a cero), igual que en cualquier dispositivo pasivo. `cancelling` es solo
+// para el estado visual del botón mientras viaja la petición.
+let cancelling = false;
+function readCancelling(): boolean {
+  return cancelling;
+}
+async function cancelSync(): Promise<void> {
+  if (!syncRunning || cancelling) return;
+  cancelling = true;
+  // Congela la barra y relabela mientras el servidor confirma (cap=valor ⇒ sin trickle).
+  progStage(progValue ?? 0, progValue ?? 0, "Cancelando…");
+  try {
+    await cancelBackgroundSync();
+  } catch {
+    toast.error("No se pudo cancelar");
+    cancelling = false;
+    emitProgress();
+    return;
+  }
+  cancelling = false;
+  // Poll inmediato para que la barra se limpie sin esperar el intervalo de 2.5s.
+  void pollJobOnce();
+}
+
 export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -389,6 +431,7 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
   }, [router, startTransition]);
   const prog = readProgress();
   const running = readRunning() || isPending;
+  const cancelling = readCancelling();
 
   // El panel se alimenta del último job TERMINADO del servidor (compartido). Nos
   // re-renderizamos cuando el módulo lo actualiza (evento in-page), leemos el
@@ -498,9 +541,27 @@ export function SyncButton({ lastSync }: { lastSync: LastSyncInfo | null }) {
             <span className="truncate text-[11.5px] font-medium text-muted-foreground">
               {prog.phase || "Casi listo…"}
             </span>
-            <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">
-              {Math.round(prog.value)}%
-            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+                {Math.round(prog.value)}%
+              </span>
+              {running && (
+                <button
+                  type="button"
+                  onClick={() => void cancelSync()}
+                  disabled={cancelling}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-2 py-0.5",
+                    "text-[11px] font-semibold text-destructive",
+                    "transition-colors hover:bg-destructive/10 disabled:opacity-60",
+                    "disabled:cursor-not-allowed"
+                  )}
+                >
+                  <X className="h-3 w-3" />
+                  {cancelling ? "Cancelando…" : "Cancelar"}
+                </button>
+              )}
+            </div>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div

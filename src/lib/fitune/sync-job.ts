@@ -142,6 +142,32 @@ export async function kickTick(jobId: string): Promise<void> {
  * Crea un job nuevo (o devuelve el que ya esté corriendo, para no duplicar).
  * NO dispara el tick — eso lo hace el caller (startBackgroundSync).
  */
+
+/**
+ * Cancela el/los job(s) de sync en curso: marca status='cancelled'.
+ *
+ * No hace falta "matar" el tick en vuelo: `advanceSyncJob` corta al inicio si el
+ * job ya no está 'running', y su update final está guardado con
+ * `.eq("status","running")` para que un tick que ya venía corriendo NO reviva el
+ * job. Así la cadena de ticks se detiene sola en el siguiente salto.
+ *
+ * Devuelve cuántos jobs se cancelaron (normalmente 0 o 1).
+ */
+export async function cancelRunningSyncJobs(): Promise<number> {
+  const supabase = createServiceClient();
+  const { data } = await supabase
+    .from("sync_jobs")
+    .update({
+      status: "cancelled",
+      phase: "",
+      error: "Cancelado manualmente",
+      updated_at: new Date().toISOString(),
+    })
+    .eq("status", "running")
+    .select("id");
+  return (data ?? []).length;
+}
+
 export async function startSyncJob(
   trigger: "manual" | "scheduled"
 ): Promise<string | null> {
@@ -320,7 +346,11 @@ export async function advanceSyncJob(jobId: string): Promise<{ done: boolean }> 
   }
 
   const done = step === "done";
-  await supabase
+  // Guard anti-resurrección: solo escribimos si el job SIGUE 'running'. Si mientras
+  // este tick corría el paso, alguien lo canceló (status='cancelled'), este update
+  // no matchea ninguna fila y el job queda cancelado. Sin esto, un tick en vuelo
+  // volvería a poner status='running' y reviviría un job ya cancelado.
+  const { data: written } = await supabase
     .from("sync_jobs")
     .update({
       step,
@@ -333,7 +363,12 @@ export async function advanceSyncJob(jobId: string): Promise<{ done: boolean }> 
       status: done ? "done" : "running",
       updated_at: new Date().toISOString(),
     })
-    .eq("id", jobId);
+    .eq("id", jobId)
+    .eq("status", "running")
+    .select("id");
+
+  // Si no se escribió (job cancelado a mitad), cortamos la cadena.
+  if (!written || written.length === 0) return { done: true };
 
   if (done) {
     await sendJobFinishedPush(result, j.trigger).catch(() => undefined);
