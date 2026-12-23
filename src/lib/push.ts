@@ -28,11 +28,14 @@ function configureVapid() {
 
   const publicKey = process.env.VAPID_PUBLIC_KEY;
   const privateKey = process.env.VAPID_PRIVATE_KEY;
-  const subject = process.env.VAPID_SUBJECT || "mailto:melaniahdzcoronado@gmail.com";
+  // El subject es el contacto que el push service usa si hay un problema con
+  // los envíos. Sin default: tenerlo hardcodeado dejaba un correo personal en
+  // el repo, y en producción debe configurarse igual que las llaves.
+  const subject = process.env.VAPID_SUBJECT;
 
-  if (!publicKey || !privateKey) {
+  if (!publicKey || !privateKey || !subject) {
     throw new Error(
-      "VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY no configuradas en env"
+      "VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT no configuradas en env"
     );
   }
 

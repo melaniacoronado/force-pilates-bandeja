@@ -13,6 +13,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { kickTick } from "@/lib/fitune/sync-job";
+import { secretsMatch } from "@/lib/auth/secrets";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -21,9 +22,12 @@ const STUCK_MS = 3 * 60 * 1000; // 'running' sin avanzar > 3 min = atascado
 
 export async function GET(req: NextRequest) {
   const auth = req.headers.get("authorization");
-  const okCron = !!process.env.CRON_SECRET && auth === `Bearer ${process.env.CRON_SECRET}`;
-  const okManual =
-    !!process.env.SYNC_SECRET && req.headers.get("x-sync-secret") === process.env.SYNC_SECRET;
+  const bearer = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
+  const okCron = secretsMatch(bearer, process.env.CRON_SECRET);
+  const okManual = secretsMatch(
+    req.headers.get("x-sync-secret"),
+    process.env.SYNC_SECRET
+  );
   if (!okCron && !okManual) {
     return new NextResponse("unauthorized", { status: 401 });
   }

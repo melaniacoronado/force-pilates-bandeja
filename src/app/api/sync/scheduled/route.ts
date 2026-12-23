@@ -17,6 +17,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { startSyncJob, kickTick } from "@/lib/fitune/sync-job";
+import { secretsMatch } from "@/lib/auth/secrets";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
   }
 
   const secret = req.headers.get("x-sync-secret") ?? bodySecret;
-  if (!process.env.SYNC_SECRET || secret !== process.env.SYNC_SECRET) {
+  if (!secretsMatch(secret, process.env.SYNC_SECRET)) {
     return new NextResponse("unauthorized", { status: 401 });
   }
 

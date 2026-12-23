@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { advanceSyncJob, kickTick } from "@/lib/fitune/sync-job";
+import { secretsMatch } from "@/lib/auth/secrets";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -26,7 +27,10 @@ export async function POST(req: NextRequest) {
 
   // El secreto puede venir en el header (fetch directo) o en el body (QStash).
   const secret = req.headers.get("x-sync-secret") ?? bodySecret;
-  if (secret !== process.env.SYNC_SECRET) {
+  // Antes era `secret !== process.env.SYNC_SECRET`: con la variable ausente la
+  // comparación quedaba `undefined !== undefined` → false y el endpoint se
+  // abría solo. secretsMatch falla cerrado y compara en tiempo constante.
+  if (!secretsMatch(secret, process.env.SYNC_SECRET)) {
     return new NextResponse("unauthorized", { status: 401 });
   }
   if (!jobId) return new NextResponse("missing jobId", { status: 400 });
