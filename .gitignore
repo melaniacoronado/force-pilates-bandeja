@@ -38,3 +38,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# junk from the synced/FUSE folder this repo lives in
+.fuse_hidden*
+
+# local data dumps — never commit real client data
+/supabase/local/
+*.real.sql
+contactos*.csv
