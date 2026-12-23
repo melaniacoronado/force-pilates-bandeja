@@ -90,13 +90,26 @@ const TYPE_META = {
   },
 } as const;
 
+/**
+ * Despacha por tipo. Sin hooks a propósito.
+ *
+ * Combo tiene un flow propio (3 sub-formularios + sub-status) y se delega a un
+ * componente dedicado para no sobrecargar la card. Ese return temprano vivía
+ * dentro del mismo componente que declara los hooks, asi que en un render de
+ * tipo combo se saltaban los ocho: React los identifica por orden de llamada, y
+ * si una card cambiara de tipo reusando la misma posición, tronaría con
+ * "rendered fewer hooks than expected". Separar el despacho del componente con
+ * estado lo vuelve imposible por construcción.
+ */
 export function ActionCard({ action, highlighted = false }: Props) {
-  // Combo tiene un flow propio (3 sub-formularios + sub-status) — delegamos
-  // a un componente dedicado para no overloadear ActionCard.
   if (action.type === "combo") {
     return <ComboCard action={action} highlighted={highlighted} />;
   }
 
+  return <SingleActionCard action={action} highlighted={highlighted} />;
+}
+
+function SingleActionCard({ action, highlighted = false }: Props) {
   const meta = TYPE_META[action.type as keyof typeof TYPE_META];
   const Icon = meta.icon;
   const [isPending, startTransition] = useTransition();
