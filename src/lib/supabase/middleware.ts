@@ -34,6 +34,12 @@ function isPublicPath(pathname: string): boolean {
  * `getCurrentUser()` en cada página y las políticas RLS en la base — ambos
  * consultan la tabla staff_emails, y hacer esa consulta en cada request del
  * middleware (incluidos assets y navegaciones) sería pagarla de más.
+ *
+ * CONTRATO, porque la diferencia importa: pasar por aquí significa "trae una
+ * sesión", no "es staff". Cualquier ruta nueva bajo /api que lea o escriba
+ * datos del estudio tiene que llamar a getCurrentUser() ella misma, como hacen
+ * /api/parse y /api/push/subscribe. Las páginas lo obtienen vía requireUser(),
+ * y todo lo que pase por RLS lo obtiene de is_staff() en la base.
  */
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });

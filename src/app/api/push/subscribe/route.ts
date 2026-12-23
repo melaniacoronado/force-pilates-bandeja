@@ -1,5 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
+import { getCurrentUser } from "@/lib/auth/session";
+
+/**
+ * Estas dos rutas escriben en push_subscriptions con el service_role, y lo que
+ * se guarda ahí decide a qué dispositivos salen las notificaciones — que
+ * incluyen nombres de clientas. El middleware solo comprueba que HAYA sesión,
+ * así que el chequeo de staff va aquí: con sesión válida pero sin estar en
+ * staff_emails, alguien podría registrar su propio endpoint y recibir los
+ * avisos del estudio.
+ */
+async function denyIfNotStaff(): Promise<NextResponse | null> {
+  if (await getCurrentUser()) return null;
+  return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+}
 
 /**
  * Guarda (o actualiza) una PushSubscription enviada por el browser.
@@ -13,6 +27,9 @@ import { createServiceClient } from "@/lib/supabase/server";
  * para upsert. Si Fátima vuelve a activar desde el mismo cel, no duplica.
  */
 export async function POST(req: NextRequest) {
+  const denied = await denyIfNotStaff();
+  if (denied) return denied;
+
   let body: {
     endpoint?: string;
     keys?: { p256dh?: string; auth?: string };
@@ -64,6 +81,9 @@ export async function POST(req: NextRequest) {
  * Body: { endpoint: string }
  */
 export async function DELETE(req: NextRequest) {
+  const denied = await denyIfNotStaff();
+  if (denied) return denied;
+
   let body: { endpoint?: string };
   try {
     body = await req.json();
