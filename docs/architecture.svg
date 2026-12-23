@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 620" width="1040" height="620" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title>Force Pilates — action inbox architecture</title>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1b1b8f"/>
+    </marker>
+    <style>
+      .box    { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
+      .boxAcc { fill: #eef0fb; stroke: #1b1b8f; stroke-width: 1.5; rx: 10; }
+      .boxExt { fill: #f8fafc; stroke: #94a3b8; stroke-width: 1.5; stroke-dasharray: 5 3; rx: 10; }
+      .lane   { fill: none; stroke: #e2e8f0; stroke-width: 1.5; rx: 14; }
+      .t      { fill: #0f172a; font-size: 14px; font-weight: 600; }
+      .ts     { fill: #475569; font-size: 11.5px; font-weight: 400; }
+      .tacc   { fill: #1b1b8f; font-size: 14px; font-weight: 700; }
+      .lbl    { fill: #64748b; font-size: 11px; font-weight: 500; }
+      .lane-t { fill: #94a3b8; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
+      .flow   { stroke: #64748b; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .flowA  { stroke: #1b1b8f; stroke-width: 2; fill: none; marker-end: url(#arrowAccent); }
+    </style>
+  </defs>
+
+  <!-- ══ Lane 1: intake ══ -->
+  <rect class="lane" x="16" y="52" width="1008" height="128"/>
+  <text class="lane-t" x="34" y="76">1 · INTAKE</text>
+
+  <rect class="boxExt" x="34" y="92" width="150" height="64"/>
+  <text class="t" x="109" y="117" text-anchor="middle">WhatsApp / IG</text>
+  <text class="ts" x="109" y="136" text-anchor="middle">owner forwards a DM</text>
+
+  <rect class="boxExt" x="228" y="92" width="150" height="64"/>
+  <text class="t" x="303" y="117" text-anchor="middle">Meta Cloud API</text>
+  <text class="ts" x="303" y="136" text-anchor="middle">webhook delivery</text>
+
+  <rect class="box" x="422" y="92" width="186" height="64"/>
+  <text class="t" x="515" y="115" text-anchor="middle">/api/whatsapp/webhook</text>
+  <text class="ts" x="515" y="134" text-anchor="middle">HMAC SHA-256 · idempotent</text>
+
+  <rect class="boxAcc" x="652" y="92" width="166" height="64"/>
+  <text class="tacc" x="735" y="115" text-anchor="middle">Gemini parser</text>
+  <text class="ts" x="735" y="134" text-anchor="middle">NL → typed action</text>
+
+  <rect class="box" x="862" y="92" width="146" height="64"/>
+  <text class="t" x="935" y="115" text-anchor="middle">catalog.ts</text>
+  <text class="ts" x="935" y="134" text-anchor="middle">validation source</text>
+
+  <line class="flow" x1="184" y1="124" x2="222" y2="124"/>
+  <line class="flow" x1="378" y1="124" x2="416" y2="124"/>
+  <line class="flowA" x1="608" y1="124" x2="646" y2="124"/>
+  <line class="flow" x1="862" y1="124" x2="824" y2="124"/>
+
+  <!-- ══ Lane 2: state ══ -->
+  <rect class="lane" x="16" y="206" width="1008" height="118"/>
+  <text class="lane-t" x="34" y="230">2 · STATE</text>
+
+  <rect class="boxAcc" x="340" y="246" width="360" height="62"/>
+  <text class="tacc" x="520" y="270" text-anchor="middle">Supabase — Postgres + RLS + Realtime</text>
+  <text class="ts" x="520" y="290" text-anchor="middle">pending_actions · clients · memberships · reservations · sync_jobs</text>
+
+  <line class="flowA" x1="735" y1="156" x2="600" y2="242"/>
+
+  <!-- ══ Lane 3: review ══ -->
+  <rect class="lane" x="16" y="350" width="498" height="140"/>
+  <text class="lane-t" x="34" y="374">3 · REVIEW</text>
+
+  <rect class="box" x="34" y="390" width="206" height="80"/>
+  <text class="t" x="137" y="414" text-anchor="middle">PWA inbox</text>
+  <text class="ts" x="137" y="433" text-anchor="middle">installed on her phone</text>
+  <text class="ts" x="137" y="450" text-anchor="middle">live cards · swipe · web push</text>
+
+  <rect class="box" x="286" y="390" width="206" height="80"/>
+  <text class="t" x="389" y="414" text-anchor="middle">Server Actions</text>
+  <text class="ts" x="389" y="433" text-anchor="middle">session + allowlist gate</text>
+  <text class="ts" x="389" y="450" text-anchor="middle">one tap = confirm</text>
+
+  <line class="flow" x1="430" y1="308" x2="180" y2="386"/>
+  <text class="lbl" x="250" y="344">Realtime push</text>
+  <line class="flow" x1="240" y1="430" x2="280" y2="430"/>
+
+  <!-- ══ Lane 4: execution ══ -->
+  <rect class="lane" x="534" y="350" width="490" height="140"/>
+  <text class="lane-t" x="552" y="374">4 · EXECUTION</text>
+
+  <rect class="boxAcc" x="552" y="390" width="200" height="80"/>
+  <text class="tacc" x="652" y="414" text-anchor="middle">Playwright executor</text>
+  <text class="ts" x="652" y="433" text-anchor="middle">persisted storageState</text>
+  <text class="ts" x="652" y="450" text-anchor="middle">remote Chromium runtime</text>
+
+  <rect class="boxExt" x="800" y="390" width="206" height="80"/>
+  <text class="t" x="903" y="414" text-anchor="middle">FitTune admin</text>
+  <text class="ts" x="903" y="433" text-anchor="middle">studio platform</text>
+  <text class="ts" x="903" y="450" text-anchor="middle">no public API</text>
+
+  <line class="flowA" x1="492" y1="430" x2="546" y2="430"/>
+  <line class="flowA" x1="752" y1="422" x2="794" y2="422"/>
+  <line class="flow" x1="794" y1="444" x2="752" y2="444"/>
+
+  <!-- ══ Lane 5: sync ══ -->
+  <rect class="lane" x="16" y="516" width="1008" height="88"/>
+  <text class="lane-t" x="34" y="540">5 · SCHEDULED SYNC</text>
+
+  <rect class="box" x="34" y="552" width="170" height="40"/>
+  <text class="t" x="119" y="577" text-anchor="middle">QStash schedule</text>
+
+  <rect class="box" x="248" y="552" width="170" height="40"/>
+  <text class="t" x="333" y="577" text-anchor="middle">/api/sync/tick</text>
+
+  <rect class="box" x="462" y="552" width="238" height="40"/>
+  <text class="t" x="581" y="571" text-anchor="middle">CSV exports → upsert</text>
+  <text class="ts" x="581" y="585" text-anchor="middle">clients · memberships · reservations · credits</text>
+
+  <rect class="box" x="744" y="552" width="264" height="40"/>
+  <text class="t" x="876" y="571" text-anchor="middle">self-chaining steps</text>
+  <text class="ts" x="876" y="585" text-anchor="middle">one job step per invocation</text>
+
+  <line class="flow" x1="204" y1="572" x2="242" y2="572"/>
+  <line class="flow" x1="418" y1="572" x2="456" y2="572"/>
+  <line class="flow" x1="700" y1="572" x2="738" y2="572"/>
+  <path class="flow" d="M 876 552 L 876 532 L 333 532 L 333 546"/>
+
+  <line class="flow" x1="581" y1="548" x2="581" y2="316" stroke-dasharray="4 3"/>
+</svg>

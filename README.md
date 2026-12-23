@@ -1,218 +1,155 @@
-# Force Pilates — Bandeja de acciones
+# Force Pilates — Action Inbox
 
-Sistema interno de Force Pilates Studio para que Fátima procese acciones que
-llegan por reenvío de mensajes de WhatsApp / Instagram y las ejecute en FitTune
-con un click.
+**A WhatsApp message becomes a booking in the studio's management platform with one tap.**
 
-**Tres tipos de acciones soportadas:**
+A production tool built for [Force Pilates Studio](https://www.instagram.com/forcepilatesstudio/) (Monterrey, MX). Clients book by sending DMs. The studio runs on FitTune, which has no public API. This closes the gap: the owner forwards a message, an LLM turns it into a typed action, and a headless browser completes it in FitTune.
 
-1. **Agregar cliente** — disparado por mensajes tipo "agrego tu usuario X, correo Y"
-2. **Agregar membresía** — "te agrego paquete de N clases con pago Z"
-3. **Reservar clase** — "te agendo reserva para clase X el día/hora Y"
+Running in production since May 2026, handling the studio's real client base.
+
+[![CI](https://github.com/melaniacoronado/force-pilates-bandeja/actions/workflows/ci.yml/badge.svg)](https://github.com/melaniacoronado/force-pilates-bandeja/actions/workflows/ci.yml)
+![Next.js](https://img.shields.io/badge/Next.js-14-black?logo=next.js)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-Postgres%20%2B%20RLS-3ecf8e?logo=supabase&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 ---
+
+## The problem
+
+Clients at Force book, buy class packages and sign up as new members over WhatsApp and Instagram DMs. Every one of those conversations ended the same way: the studio manager opened FitTune in a browser, found the client, picked the right package, typed the payment method, located the class and registered the booking by hand.
+
+A handful of taps on a phone had become several minutes of data entry each, dozens of times a week — and a typo in a client's remaining sessions is a conversation with a paying customer later.
+
+FitTune has no public API, no webhooks and no bulk import. Anything automated has to go through the same admin UI a person uses.
+
+## What it does
+
+The owner forwards the client's message to a WhatsApp number. Seconds later it shows up in the inbox as a card with the fields already filled in, waiting for a yes.
+
+Three action types, inferred from plain Spanish:
+
+| Message (as written) | Becomes |
+|---|---|
+| *"agrego tu usuario Ana López, correo ana@…"* | **New client** in FitTune |
+| *"te agrego paquete de 8 clases, pago con transferencia"* | **Membership** assigned, sessions credited |
+| *"te agendo el martes 7am Reformer"* | **Class reservation** registered |
+
+A fourth, **combo**, chains them: a brand-new client who pays for a package and books her first class arrives as a single card and runs as one flow.
+
+Nothing is written to FitTune until a human taps confirm. The LLM proposes; the manager decides.
+
+## Architecture
+
+![Architecture](./docs/architecture.svg)
+
+The interesting constraint is at both ends: input is unstructured human Spanish, and output is a browser UI that was never meant to be automated. Everything in between is designed so a failure at either end is recoverable instead of silent.
+
+### How a message travels
+
+1. **Intake** — Meta delivers the forwarded message to `/api/whatsapp/webhook`, which verifies the HMAC SHA-256 signature and dedupes on `whatsapp_message_id`. Meta retries aggressively on slow responses; without that key, one message created three cards.
+2. **Parse** — Gemini receives the message plus the studio's own catalog (packages, class types, payment methods, prices) injected into the prompt as the source of truth, and returns JSON. Freeform model output is then re-validated against that same catalog in TypeScript, so a hallucinated package name can't reach the database.
+3. **Queue** — the typed action lands in `pending_actions`. Postgres is the queue; status is the state machine.
+4. **Review** — the manager's phone has the app installed as a PWA. Supabase Realtime pushes the new card; web push notifies her when the app is closed.
+5. **Execute** — on confirm, a Server Action applies the change locally, then drives FitTune with Playwright: log in from a persisted session, navigate, fill, submit, verify.
+6. **Reconcile** — a scheduled sync pulls FitTune's own CSV reports back into Postgres, so the app's view of clients, memberships, reservations and remaining credits stays true even when someone edits FitTune directly.
+
+## Engineering notes
+
+The problems worth writing down, and what they were traded for.
+
+### Serverless timeouts vs. a 4-step sync
+
+The full FitTune sync — clients, memberships, reservations, credits — takes minutes. Vercel functions cap out long before that (10s on Hobby, 60s configured here), and raising the cap only moves the cliff.
+
+Instead of one long job, each invocation does **one step** and re-queues itself through QStash. `sync_jobs` holds the cursor, so progress survives a cold start, a timeout or a redeploy, and the UI reads the same row to draw its progress bar. A cron sweeps jobs stuck in `running` for more than three minutes.
+
+### Cloudflare in front of the thing being automated
+
+FitTune sits behind Cloudflare Turnstile, which blocks a plain headless Chromium on sight. The executor persists Playwright's `storageState` in Postgres and reuses that authenticated context, so logging in is rare instead of per-action, and runs on a remote browser runtime in production whose residential egress isn't challenged.
+
+Sessions still die. When one does, the action is parked as `fitune_pending` rather than failed, admins get a push alert, and the card grows a **Retry** button for after the session is regenerated. Nothing is lost on a bad afternoon.
+
+### Trusting an LLM exactly as far as it earns
+
+The parser's output is typed, but typed isn't valid. Package names snap to the catalog, hours snap to the real class schedule, weekday names resolve against the studio's timetable in `America/Mexico_City`, and prices fall back to the current price list when a message omits them. Anything that still doesn't resolve is shown to the manager as a field to fix, not guessed.
+
+### Client matching that stopped being useless
+
+Searching "Ana" with an OR-ilike returned thirty rows: Mariana, Susana, every `ana` inside an email. Matching now scores per token — exact name or surname beats a prefix, which beats an email prefix, which beats a substring — and the card shows the few that actually rank.
+
+### Access control
+
+The admin pages read through Supabase with the signed-in user's session, so Postgres RLS is the gate. `service_role` never reaches the browser; it stays in the webhook, the sync cron and the FitTune executor, each behind either a session check or its own shared secret, compared in constant time.
+
+Authorization is an explicit allowlist (`ALLOWED_EMAILS`), not merely "has a valid Supabase session" — a Supabase project accepts signups from any address by default. Every check fails closed: a missing environment variable denies access rather than granting it.
 
 ## Stack
 
-- **Next.js 14** (App Router) + **TypeScript** + **Tailwind** + **shadcn/ui**
-- **Supabase** (Postgres + auth + Realtime)
-- **Google Gemini API** (parser de mensajes en lenguaje natural — tier gratis)
-- **WhatsApp Business API** (Meta Cloud API) — webhook que recibe reenvíos
+| | |
+|---|---|
+| **App** | Next.js 14 (App Router, Server Actions, RSC) · TypeScript strict · Tailwind · shadcn/ui |
+| **Data** | Supabase — Postgres, Row Level Security, Realtime |
+| **Parsing** | Google Gemini |
+| **Automation** | Playwright on a remote Chromium runtime |
+| **Jobs** | QStash — scheduling and self-chaining steps |
+| **Mobile** | PWA (installable, standalone) · Web Push (VAPID) |
+| **Hosting** | Vercel |
 
----
+## Running it locally
 
-## Setup paso a paso
-
-### 1. Instalar dependencias
+Requires Node 20+, a Supabase project and a Google AI Studio key. WhatsApp and FitTune credentials are only needed for the parts that talk to them.
 
 ```bash
-cd force-pilates-bandeja
 npm install
-```
-
-### 2. Agregar componentes de shadcn
-
-Estos componentes se usan en la UI. Acepta los valores por default:
-
-```bash
-npx shadcn@latest add button card input label select badge tabs dialog
-```
-
-> Si el CLI te pregunta "Would you like to use a different theme?" → No.
-> Ya está configurado con la paleta Force.
-
-### 3. Crear el proyecto en Supabase
-
-1. Ve a [app.supabase.com](https://app.supabase.com) → New project.
-2. Nómbralo `force-pilates-bandeja`. Elige región **East US** o **Mexico**.
-3. Cuando esté listo, ve a **SQL Editor** → New query.
-4. Copia y pega todo el contenido de [`supabase/schema.sql`](./supabase/schema.sql) → Run.
-   Esto crea las tablas, vistas, RLS y datos seed para pruebas.
-5. Ve a **Settings → API** y copia:
-   - `Project URL` → `NEXT_PUBLIC_SUPABASE_URL`
-   - `anon public` → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - `service_role` → `SUPABASE_SERVICE_ROLE_KEY` (⚠️ secreto)
-
-### 4. Generar Google AI Studio API key (Gemini)
-
-1. Ve a [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
-2. Sign in con tu cuenta Google.
-3. **Create API key** → "Create API key in new project".
-4. Copia la key (empieza con `AIza...`).
-5. Ponla en `.env.local` como `GOOGLE_AI_API_KEY`.
-
-> **Costo:** $0. Tier gratis cubre 1,500 requests/día y 1M tokens/min — más
-> que suficiente para Force. No requiere tarjeta de crédito.
-
-### 5. Configurar WhatsApp Business API
-
-Esta es la parte más larga (~30 min). Resumen:
-
-1. **Crear Meta Business Account** en [business.facebook.com](https://business.facebook.com).
-2. Ir a [developers.facebook.com](https://developers.facebook.com) → My Apps → Create App.
-   - Tipo: **Business**.
-   - Nómbrala "Force Bandeja Bot".
-3. En la app, agrega el producto **WhatsApp**. Te darán automáticamente:
-   - Un número de teléfono de prueba (puede mandar/recibir hasta a 5 números verificados sin pagar).
-   - Un `Phone number ID` → `WHATSAPP_PHONE_NUMBER_ID`.
-   - Un access token temporal de 24h → `WHATSAPP_ACCESS_TOKEN` (para pruebas).
-4. **Para producción** (después): generar un access token permanente con un System User.
-   Guía oficial: [developers.facebook.com/docs/whatsapp/business-management-api/get-started](https://developers.facebook.com/docs/whatsapp/business-management-api/get-started).
-5. **App Secret**: Settings → Basic → App Secret → `WHATSAPP_APP_SECRET`.
-6. **Configurar el webhook** (después de tener el deploy en Vercel):
-   - WhatsApp → Configuration → Webhook → Edit.
-   - Callback URL: `https://TU-DEPLOY.vercel.app/api/whatsapp/webhook`
-   - Verify Token: el que pusiste en `WHATSAPP_VERIFY_TOKEN`.
-   - Verify and save.
-   - Subscribe a `messages`.
-7. **Verificar tu propio número** como destinatario de pruebas: WhatsApp → API Setup → To → Add phone number.
-
-### 6. Crear `.env.local`
-
-```bash
-cp .env.example .env.local
-# y rellenar todos los valores con lo que generaste
-```
-
-### 7. Correr en local
-
-```bash
+cp .env.example .env.local   # fill in the values
 npm run dev
 ```
 
-Abre [localhost:3000](http://localhost:3000).
+Then, in the Supabase SQL editor, run [`supabase/schema.sql`](./supabase/schema.sql) followed by the files in [`supabase/migrations/`](./supabase/migrations) in filename order. The schema ships with a small set of fake clients so the inbox has something to render.
 
----
+Set `ALLOWED_EMAILS` to your own address, open `/login` and request a magic link.
 
-## Probar el parser sin WhatsApp
+Full setup — WhatsApp Business API, VAPID keys, QStash, deployment — is in [`docs/setup.md`](./docs/setup.md).
 
-Una vez con Anthropic API key:
-
-```bash
-curl -X POST http://localhost:3000/api/parse \
-  -H "Content-Type: application/json" \
-  -d '{"message": "Agrego tu usuario Pablo Fernández, correo pablo@gmail.com"}'
-```
-
-Debería devolver algo como:
-
-```json
-{
-  "intent": "cliente",
-  "parsed": {
-    "type": "cliente",
-    "data": {
-      "nombre": "Pablo",
-      "apellido": "Fernández",
-      "email": "pablo@gmail.com"
-    },
-    "warnings": []
-  }
-}
-```
-
-Prueba con varios mensajes del catálogo de ejemplos al final del archivo.
-
----
-
-## Probar el webhook localmente con ngrok
-
-Como el webhook tiene que ser HTTPS público para que Meta lo registre:
-
-```bash
-# Instala ngrok si no lo tienes
-brew install ngrok
-
-# En una terminal:
-npm run dev
-
-# En otra terminal:
-ngrok http 3000
-```
-
-Usa la URL `https://xxx.ngrok-free.app/api/whatsapp/webhook` como Callback URL en Meta.
-
----
-
-## Deploy a Vercel
-
-1. Push del repo a GitHub.
-2. Ve a [vercel.com/new](https://vercel.com/new) → importa el repo.
-3. Variables de entorno: copia las mismas de `.env.local`.
-4. Deploy.
-5. Actualiza el Callback URL de Meta apuntando al dominio de Vercel.
-
----
-
-## Estructura del proyecto
+## Project layout
 
 ```
-force-pilates-bandeja/
-├── src/
-│   ├── app/
-│   │   ├── api/
-│   │   │   ├── parse/route.ts          # POST /api/parse — endpoint de prueba
-│   │   │   └── whatsapp/webhook/       # Webhook de WhatsApp (GET verify + POST messages)
-│   │   ├── globals.css                 # Tailwind + tema Force
-│   │   ├── layout.tsx
-│   │   └── page.tsx                    # Landing temporal
-│   └── lib/
-│       ├── catalog.ts                  # Single source of truth: paquetes, clases, métodos
-│       ├── parser.ts                   # Llamada a Claude API con prompt estructurado
-│       ├── types.ts                    # Tipos compartidos
-│       ├── utils.ts                    # cn() helper
-│       └── supabase/
-│           ├── client.ts               # Cliente browser (Realtime)
-│           └── server.ts               # Cliente server (auth + service role)
-├── supabase/
-│   └── schema.sql                      # Schema completo con seed de prueba
-├── .env.example
-└── tailwind.config.ts                  # Tokens de la marca
+src/
+├── app/
+│   ├── bandeja/          # the inbox — cards, confirm, retry
+│   ├── clientes/         # client list and detail
+│   ├── agenda/           # schedule and coach assignment
+│   ├── login/            # magic-link access
+│   └── api/
+│       ├── whatsapp/     # signed webhook
+│       ├── sync/         # tick · scheduled · cron
+│       └── push/         # web push subscriptions
+├── lib/
+│   ├── parser.ts         # Gemini prompt + validation
+│   ├── catalog.ts        # packages, classes, prices — single source of truth
+│   ├── fitune/           # Playwright executor + the four syncs
+│   ├── auth/             # allowlist, session guards, secret comparison
+│   └── supabase/         # browser · server · middleware clients
+└── middleware.ts         # session refresh + route protection
+
+supabase/
+├── schema.sql            # tables, views, RLS, demo seed
+└── migrations/           # ordered, dated
 ```
 
----
+[`fitune-map.md`](./fitune-map.md) documents FitTune's actual flows — URLs, selectors, side effects, the business rules the UI enforces silently. It is the reference the executor is written against.
 
-## Mensajes de prueba para el parser
+## Status and limits
 
-Copia y pega en el endpoint `/api/parse` para ver cómo responde:
+Honest about what this is: a tool for one studio, not a product.
 
-| Mensaje | Intent esperado |
-|---------|-----------------|
-| `Agrego tu usuario Pablo Fernández, correo pablo@gmail.com` | cliente happy path |
-| `Agrega a Sofía con email sofia.morales@hotmail.com` | cliente con apellido faltante |
-| `Te agrego paquete de 12 clases a Mariana López, pago transferencia` | membresía happy path |
-| `Le pongo paquete de 10 clases a Mariana, transferencia` | membresía con paquete inválido |
-| `Sesión de prueba para Camila Ortega, pagó efectivo $250` | membresía Sesión Prueba |
-| `Te agendo Mat Pilates hoy 6pm para Renata Sada` | reserva happy path |
-| `Reserva para Pablo el jueves 8am Reformer Flow` | reserva con clase fuera de catálogo + ambigüedad de cliente |
+- **Single tenant.** The catalog, class schedule and price list are Force's, in `catalog.ts`.
+- **Spanish only**, which is what the clients write in.
+- **Coupled to FitTune's DOM.** A redesign on their side breaks the executor. Selectors are centralized and failures are visible rather than silent, which is the mitigation available without an API.
+- **No automated tests.** The highest-value coverage would be the parser — fixed messages in, typed actions out — and it is the next thing on the list.
 
----
+[`docs/resilience-roadmap.md`](./docs/resilience-roadmap.md) (Spanish) tracks the remaining hardening work, written while the executor was still new and failing in interesting ways.
 
-## Próximos pasos pendientes
+## License
 
-- [ ] Página `/bandeja` con el feed de pending_actions (migrar `dashboard.html` a componentes)
-- [ ] Endpoint `/api/actions/[id]/confirm` que ejecuta en FitTune
-- [ ] Sesión de mapeo de FitTune con Computer Use (con Fátima presente)
-- [ ] Ejecutor de FitTune (API o Playwright dependiendo del descubrimiento)
-- [ ] Auth (login solo Fátima)
-- [ ] Push notifications cuando llegue una acción nueva
+MIT — see [LICENSE](./LICENSE).
