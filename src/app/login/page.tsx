@@ -21,7 +21,7 @@ export default function LoginPage({
   // Solo rutas internas, resolviendo la URL antes de comparar — ver safeNextPath.
   const next = safeNextPath(
     searchParams.next,
-    process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"
+    process.env.SITE_URL ?? "http://localhost:3000"
   );
 
   const error = searchParams.error ? ERRORS[searchParams.error] : null;

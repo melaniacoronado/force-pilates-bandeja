@@ -28,7 +28,7 @@ values ('you@example.com', 'owner');
 Lowercase: `is_staff()` compares against `lower()`.
 
 ```bash
-NEXT_PUBLIC_SITE_URL=http://localhost:3000
+SITE_URL=http://localhost:3000
 ```
 
 Then open `/login`, enter that address and follow the magic link. Addresses outside the list get the same "if that address has access, the link is on its way" response — the form does not reveal who works there.
@@ -166,7 +166,7 @@ Optional tuning (sensible defaults, uncomment to change):
 ## 7. Deploying
 
 1. Push to GitHub and import the repo at [vercel.com/new](https://vercel.com/new).
-2. Add every variable from `.env.local`, with `NEXT_PUBLIC_SITE_URL` and `SYNC_BASE_URL` set to the real domain.
+2. Add every variable from `.env.local`, with `SITE_URL` and `SYNC_BASE_URL` set to the real domain.
 3. Deploy.
 4. Update Meta's callback URL, Supabase's Site URL and redirect allowlist, and run `npm run sync:schedule` against the deployed origin.
 

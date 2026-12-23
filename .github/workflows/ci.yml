@@ -44,4 +44,4 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
           SUPABASE_SERVICE_ROLE_KEY: placeholder-service-key
           GOOGLE_AI_API_KEY: placeholder-gemini-key
-          NEXT_PUBLIC_SITE_URL: http://localhost:3000
+          SITE_URL: http://localhost:3000

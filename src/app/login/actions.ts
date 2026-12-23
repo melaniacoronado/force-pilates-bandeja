@@ -26,7 +26,7 @@ export async function sendMagicLink(
   const email = String(formData.get("email") ?? "").trim();
 
   const origin =
-    headers().get("origin") ?? process.env.NEXT_PUBLIC_SITE_URL ?? "";
+    headers().get("origin") ?? process.env.SITE_URL ?? "";
   const next = safeNextPath(String(formData.get("next") ?? ""), origin);
 
   const SENT = {
