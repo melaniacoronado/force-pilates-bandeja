@@ -46,7 +46,7 @@ const TABS: {
   { key: "reserva",   label: "Reservas",   shortLabel: "Reservas",icon: CalendarDays, countKey: "reserva",  color: "text-success" },
 ];
 
-export function BandejaClient({ initialActions }: Props) {
+export function BandejaClient({ initialActions, userMenu }: Props) {
   const [actions, setActions] = useState<PendingActionRow[]>(initialActions);
   const [filter, setFilter] = useState<Filter>("all");
   // ID de la acción que vino destacada desde una notif push — se setea
