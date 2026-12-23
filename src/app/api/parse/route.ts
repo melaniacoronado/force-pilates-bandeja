@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseMessage } from "@/lib/parser";
+import { getCurrentUser } from "@/lib/auth/session";
 import type { Channel } from "@/lib/catalog";
 
 /**
@@ -10,6 +11,12 @@ import type { Channel } from "@/lib/catalog";
  * Response: ParseResult
  */
 export async function POST(req: NextRequest) {
+  // El middleware ya cubre esta ruta, pero el guard se repite aquí porque cada
+  // llamada gasta cuota de Gemini: no es solo lectura de datos.
+  if (!(await getCurrentUser())) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  }
+
   try {
     const body = await req.json();
     const message = String(body.message ?? "").trim();

@@ -1,5 +1,6 @@
 import { unstable_noStore as noStore } from "next/cache";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
+import { requireUser } from "@/lib/auth/session";
 import { getMexicoToday } from "@/lib/dates";
 import {
   inferClassByWeekday,
@@ -49,7 +50,11 @@ interface ReservationRow {
 
 export default async function AgendaPage() {
   noStore();
-  const supabase = createServiceClient();
+  // Doble barrera: el middleware ya redirige, pero si alguien cambia el
+  // matcher, la página sigue sin servir datos sin sesión.
+  await requireUser();
+
+  const supabase = createClient();
 
   const today = getMexicoToday();
   const end = addDaysISO(today, DAYS - 1);

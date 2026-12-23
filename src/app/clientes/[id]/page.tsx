@@ -1,6 +1,7 @@
 import { unstable_noStore as noStore } from "next/cache";
 import { notFound } from "next/navigation";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
+import { requireUser } from "@/lib/auth/session";
 import { getMexicoToday } from "@/lib/dates";
 import { ClienteDetalleView } from "./cliente-detalle-view";
 import type { MembershipRow } from "@/lib/types";
@@ -15,7 +16,11 @@ interface PageProps {
 
 export default async function ClienteDetallePage({ params }: PageProps) {
   noStore();
-  const supabase = createServiceClient();
+  // Doble barrera: el middleware ya redirige, pero si alguien cambia el
+  // matcher, la página sigue sin servir datos sin sesión.
+  await requireUser();
+
+  const supabase = createClient();
 
   // Cliente base
   const { data: cliente, error: cErr } = await supabase

@@ -1,6 +1,7 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { UserMenu } from "@/components/user-menu";
 
 /**
  * Banner superior compartido por las 3 páginas (Bandeja, Agenda, Clientes).
@@ -11,7 +12,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
  * IDÉNTICOS y a la misma altura en todas.
  *
  * La parte izquierda (logo + título) es fija. La derecha siempre incluye el
- * ThemeToggle y el avatar "F"; cada página puede inyectar acciones extra
+ * ThemeToggle y el menú de usuario; cada página puede inyectar acciones extra
  * (ej. estado del bot + campana en Bandeja) vía el prop `actions`, que se
  * renderizan ANTES del ThemeToggle.
  */
@@ -41,9 +42,7 @@ export function AppHeader({ actions }: { actions?: ReactNode }) {
           <div className="flex items-center gap-1.5">
             {actions}
             <ThemeToggle />
-            <div className="w-8 h-8 rounded-full bg-primary text-primary-foreground grid place-items-center font-bold text-[13px] shrink-0 ml-0.5">
-              F
-            </div>
+            <UserMenu />
           </div>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { unstable_noStore as noStore } from "next/cache";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
+import { requireUser } from "@/lib/auth/session";
 import { BandejaClient } from "./bandeja-client";
 import type { PendingActionRow } from "@/lib/types";
 
@@ -13,7 +14,11 @@ export default async function BandejaPage() {
   // Belt-and-suspenders contra cualquier capa de cache (RSC, Vercel CDN).
   noStore();
 
-  const supabase = createServiceClient();
+  // Doble barrera: el middleware ya redirige, pero si alguien cambia el
+  // matcher, la página sigue sin servir datos sin sesión.
+  await requireUser();
+
+  const supabase = createClient();
 
   // Incluimos 'fitune_pending' además de 'pending' porque esos rows
   // necesitan que Fátima les dé "Reintentar" después de que se regenere la sesión.

@@ -34,6 +34,7 @@ import {
 } from "@/lib/fitune/run-credits-sync";
 import { sendPushToAdmins, sendPushToFatima } from "@/lib/push";
 import { startSyncJob, kickTick, cancelRunningSyncJobs } from "@/lib/fitune/sync-job";
+import { requireUserInAction } from "@/lib/auth/session";
 
 /**
  * Arranca el sync EN SEGUNDO PLANO (servidor). Crea el job y dispara el 1er
@@ -42,6 +43,7 @@ import { startSyncJob, kickTick, cancelRunningSyncJobs } from "@/lib/fitune/sync
  * app: el sync sigue.
  */
 export async function startBackgroundSync(): Promise<{ jobId: string | null }> {
+  await requireUserInAction();
   const jobId = await startSyncJob("manual");
   if (jobId) {
     // Await del ACK (el endpoint responde al instante vía waitUntil).
@@ -56,12 +58,14 @@ export async function startBackgroundSync(): Promise<{ jobId: string | null }> {
  * jobs se cancelaron (0 si ya no había ninguno corriendo).
  */
 export async function cancelBackgroundSync(): Promise<{ cancelled: number }> {
+  await requireUserInAction();
   const cancelled = await cancelRunningSyncJobs();
   return { cancelled };
 }
 
 /** Paso 1: solo clientes. notify=false (la push combinada va en el paso 3). */
 export async function syncClientsStep(): Promise<SyncRunSummary> {
+  await requireUserInAction();
   const summary = await runClientsSync("manual", { notify: false });
   if (summary.ok) {
     revalidatePath("/clientes");
@@ -72,6 +76,7 @@ export async function syncClientsStep(): Promise<SyncRunSummary> {
 
 /** Paso 2: solo membresías. notify=false. */
 export async function syncMembershipsStep(): Promise<MembershipsSyncRunSummary> {
+  await requireUserInAction();
   const summary = await runMembershipsSync("manual", { notify: false });
   if (summary.ok) revalidatePath("/clientes");
   return summary;
@@ -81,6 +86,7 @@ export async function syncMembershipsStep(): Promise<MembershipsSyncRunSummary> 
  * Paso 3: solo reservas. notify=false (la push combinada va en el paso 4).
  */
 export async function syncReservationsStep(): Promise<ReservationsSyncRunSummary> {
+  await requireUserInAction();
   const reservations = await runReservationsSync("manual", { notify: false });
   if (reservations.ok) revalidatePath("/agenda");
   return reservations;
@@ -96,6 +102,7 @@ export async function syncCreditsStep(
   memberships: MembershipsSyncRunSummary | null,
   reservations: ReservationsSyncRunSummary | null
 ): Promise<CreditsSyncRunSummary> {
+  await requireUserInAction();
   // `since` se genera en el SERVIDOR (no en el navegador) para que coincida con
   // el reloj de `credits_synced_at` — evita que un desfase de relojes deje el
   // auto-encadenado en bucle. Se devuelve para que las continuaciones lo reusen.
@@ -119,6 +126,7 @@ export async function notifySyncFinished(
   reservations: ReservationsSyncRunSummary | null,
   credits: CreditsSyncRunSummary | null
 ): Promise<void> {
+  await requireUserInAction();
   await sendCombinedPush(clients, memberships, reservations, credits).catch(
     () => undefined
   );
@@ -133,6 +141,7 @@ export async function notifySyncFinished(
 export async function syncCreditsContinue(
   since: string
 ): Promise<CreditsSyncRunSummary> {
+  await requireUserInAction();
   const credits = await runCreditsSync("manual", { notify: false, since });
   if (credits.ok) revalidatePath("/clientes");
   return credits;
@@ -195,6 +204,7 @@ async function sendCombinedPush(
 
 /** Solo clientes con su propia push — se mantiene por compatibilidad. */
 export async function syncClientsNow(): Promise<SyncRunSummary> {
+  await requireUserInAction();
   const summary = await runClientsSync("manual");
   if (summary.ok) revalidatePath("/clientes");
   return summary;

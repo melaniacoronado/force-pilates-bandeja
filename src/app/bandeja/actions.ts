@@ -7,6 +7,7 @@ import type { Package, UiPaymentMethod, ClassType } from "@/lib/catalog";
 import type { ComboProgress } from "@/lib/types";
 import { buildSuccessPushBody, sendPushToFatima } from "@/lib/push";
 import { getMexicoToday } from "@/lib/dates";
+import { requireUserInAction } from "@/lib/auth/session";
 // El ejecutor de FitTune se importa dinámicamente para evitar que webpack
 // analice playwright-core en build time (es un binario nativo, no bundleable).
 // Los imports se resuelven en runtime, solo cuando confirmAction los necesita.
@@ -47,6 +48,7 @@ const MAX_MATCHES = 50;
 export async function resolveClientByName(
   rawName: string
 ): Promise<ClientMatch[]> {
+  await requireUserInAction();
   const supabase = createServiceClient();
   const cleaned = rawName.trim();
   if (!cleaned) return [];
@@ -615,6 +617,7 @@ export async function confirmAction(
   pendingId: string,
   payload: ConfirmPayload
 ): Promise<{ ok: boolean; error?: string }> {
+  await requireUserInAction();
   const supabase = createServiceClient();
 
   // Combo tiene flow propio (multi-paso con sub-progreso).
@@ -956,6 +959,7 @@ export async function retryFitune(
    */
   comboOverride?: ConfirmComboPayload
 ): Promise<{ ok: boolean; error?: string }> {
+  await requireUserInAction();
   const supabase = createServiceClient();
 
   const { data: row, error: fetchErr } = await supabase
@@ -1054,6 +1058,7 @@ export async function retryFitune(
 export async function markDoneManually(
   pendingId: string
 ): Promise<{ ok: boolean; error?: string }> {
+  await requireUserInAction();
   const supabase = createServiceClient();
 
   const { error } = await supabase
@@ -1077,6 +1082,7 @@ export async function markDoneManually(
 export async function discardAction(
   pendingId: string
 ): Promise<{ ok: boolean; error?: string }> {
+  await requireUserInAction();
   const supabase = createServiceClient();
 
   const { error } = await supabase

@@ -19,6 +19,7 @@
 import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
 import type { Coach } from "@/lib/types";
+import { requireUserInAction } from "@/lib/auth/session";
 
 export interface ActionResult {
   ok: boolean;
@@ -27,6 +28,7 @@ export interface ActionResult {
 
 /** Lista las coaches activas (orden alfabético). */
 export async function listCoaches(): Promise<Coach[]> {
+  await requireUserInAction();
   const supabase = createServiceClient();
   const { data, error } = await supabase
     .from("coaches")
@@ -44,6 +46,7 @@ export async function listCoaches(): Promise<Coach[]> {
 export async function createCoach(
   nombre: string
 ): Promise<ActionResult & { coach?: Coach }> {
+  await requireUserInAction();
   const limpio = nombre.trim().replace(/\s+/g, " ");
   if (!limpio) return { ok: false, error: "El nombre no puede estar vacío." };
   if (limpio.length > 60) return { ok: false, error: "Nombre demasiado largo." };
@@ -85,6 +88,7 @@ export async function renameCoach(
   id: string,
   nombre: string
 ): Promise<ActionResult> {
+  await requireUserInAction();
   const limpio = nombre.trim().replace(/\s+/g, " ");
   if (!limpio) return { ok: false, error: "El nombre no puede estar vacío." };
   if (limpio.length > 60) return { ok: false, error: "Nombre demasiado largo." };
@@ -113,6 +117,7 @@ export async function renameCoach(
  * archivar, las asignaciones conservan el coach_id y se siguen mostrando).
  */
 export async function archiveCoach(id: string): Promise<ActionResult> {
+  await requireUserInAction();
   const supabase = createServiceClient();
   const { error } = await supabase
     .from("coaches")
@@ -138,6 +143,7 @@ export async function setSlotCoach(
   hora: string,
   coachId: string | null
 ): Promise<ActionResult> {
+  await requireUserInAction();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
     return { ok: false, error: "Fecha inválida." };
   }
@@ -198,6 +204,7 @@ export async function getCoachClasses(
   year: number,
   month: number
 ): Promise<CoachClassRow[]> {
+  await requireUserInAction();
   if (!coachId || month < 1 || month > 12) return [];
 
   const mm = String(month).padStart(2, "0");

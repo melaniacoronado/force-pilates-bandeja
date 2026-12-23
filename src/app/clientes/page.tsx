@@ -1,5 +1,6 @@
 import { unstable_noStore as noStore } from "next/cache";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
+import { requireUser } from "@/lib/auth/session";
 import { originLabel } from "@/lib/catalog";
 import { ClientesClient } from "./clientes-client";
 import type { ClienteListItem } from "@/lib/types";
@@ -14,7 +15,11 @@ export const maxDuration = 60;
 
 export default async function ClientesPage() {
   noStore();
-  const supabase = createServiceClient();
+  // Doble barrera: el middleware ya redirige, pero si alguien cambia el
+  // matcher, la página sigue sin servir datos sin sesión.
+  await requireUser();
+
+  const supabase = createClient();
 
   // Usamos la view clients_with_active_package del schema — ya hace el
   // left-join con la membresía vigente más reciente y calcula sesiones_restantes.
