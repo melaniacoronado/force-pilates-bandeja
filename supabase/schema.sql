@@ -170,9 +170,9 @@ create policy "anon_read_pending" on pending_actions
 
 insert into clients (nombre, apellido, email) values
   ('Mariana', 'López', 'mariana.lopez@example.com'),
-  ('Pablo', 'Fernández', 'pablo@gmail.com'),
-  ('Pablo', 'Treviño', 'pablo.t@hotmail.com'),
-  ('Pablo', 'Sada Garza', 'psada@gmail.com'),
+  ('Pablo', 'Fernández', 'pablo.fernandez@example.com'),
+  ('Pablo', 'Treviño', 'pablo.trevino@example.com'),
+  ('Pablo', 'Sada Garza', 'pablo.sada@example.com'),
   ('Renata', 'Sada', 'renata@example.com'),
   ('Camila', 'Ortega', 'camila.ortega@example.com'),
   ('Lucía', 'Reyes', 'lucia.reyes@example.com')
@@ -186,9 +186,9 @@ from clients where email = 'renata@example.com';
 -- Pablo Fernández con paquete activo
 insert into memberships (client_id, paquete, precio, metodo_pago, sesiones_totales, sesiones_usadas)
 select id, '12 Sesiones'::package_type, 4800, 'Transferencia'::payment_method, 12, 7
-from clients where email = 'pablo@gmail.com';
+from clients where email = 'pablo.fernandez@example.com';
 
 -- Pablo Sada con Ilimitado
 insert into memberships (client_id, paquete, precio, metodo_pago, sesiones_totales)
 select id, 'Ilimitado'::package_type, 8500, 'Transferencia'::payment_method, null
-from clients where email = 'psada@gmail.com';
+from clients where email = 'pablo.sada@example.com';

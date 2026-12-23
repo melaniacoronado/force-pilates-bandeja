@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { AlertCircle } from "lucide-react";
 
+import { safeNextPath } from "@/lib/auth/redirect";
 import { LoginForm } from "./login-form";
 
 export const metadata = {
@@ -17,10 +18,11 @@ export default function LoginPage({
 }: {
   searchParams: { next?: string; error?: string };
 }) {
-  // Solo rutas internas: un `next` con http(s) o `//` dejaría que un enlace
-  // de fuera rebotara a Fátima a otro dominio después de entrar.
-  const raw = searchParams.next ?? "/bandeja";
-  const next = raw.startsWith("/") && !raw.startsWith("//") ? raw : "/bandeja";
+  // Solo rutas internas, resolviendo la URL antes de comparar — ver safeNextPath.
+  const next = safeNextPath(
+    searchParams.next,
+    process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"
+  );
 
   const error = searchParams.error ? ERRORS[searchParams.error] : null;
 

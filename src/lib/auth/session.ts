@@ -3,14 +3,14 @@ import { redirect } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 
 import { createClient } from "@/lib/supabase/server";
-import { isAllowedEmail } from "@/lib/auth/allowlist";
+import { isStaffEmail } from "@/lib/auth/allowlist";
 
 /**
- * Usuario de la sesión actual, o null.
+ * Usuario de la sesión actual, o null si no hay o no es staff.
  *
  * Envuelto en `cache` para que varios llamados dentro del mismo render (la
- * página + el header + un par de actions) compartan una sola verificación
- * contra Supabase en lugar de pegarle una vez por componente.
+ * página + el header + un par de actions) compartan una sola verificación en
+ * lugar de pegarle a Supabase una vez por componente.
  */
 export const getCurrentUser = cache(async (): Promise<User | null> => {
   const supabase = createClient();
@@ -19,7 +19,11 @@ export const getCurrentUser = cache(async (): Promise<User | null> => {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user || !isAllowedEmail(user.email)) return null;
+  if (!user) return null;
+
+  // Tener sesión válida no es estar autorizado: el proyecto puede aceptar
+  // registros. La lista de staff vive en la base, junto a los datos que protege.
+  if (!(await isStaffEmail(user.email))) return null;
 
   return user;
 });

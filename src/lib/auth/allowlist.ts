@@ -1,29 +1,41 @@
+import { cache } from "react";
+
+import { createServiceClient } from "@/lib/supabase/server";
+
 /**
- * Lista de correos con acceso al panel.
+ * ¿Este correo es staff?
  *
- * Un proyecto de Supabase acepta registros de cualquier correo por default, así
- * que "tener sesión válida" no basta como autorización: sin esta lista, quien
- * pidiera un magic link a su propio correo entraría a ver las clientas del
- * estudio. La lista se compara siempre en minúsculas y sin espacios.
+ * La fuente de verdad es la tabla `staff_emails`, no una variable de entorno.
+ * La razón: la app de Next.js no es la única puerta a los datos. La anon key va
+ * en el bundle del browser, así que cualquiera puede pegarle directo a la API
+ * REST de Supabase; una lista que solo vive aquí no protege esa ruta. Las
+ * políticas RLS consultan la misma tabla vía is_staff(), de modo que Postgres y
+ * la app autorizan con el mismo criterio.
  *
- * Formato: ALLOWED_EMAILS="fatima@ejemplo.com,melania@ejemplo.com"
+ * Se lee con el service_role porque `staff_emails` no tiene políticas: ni anon
+ * ni authenticated la ven. Si fuera legible desde el cliente, la lista de
+ * quién tiene acceso sería pública; si fuera escribible, cualquiera se daría
+ * de alta solo.
+ *
+ * Falla cerrado: si la consulta truena, nadie es staff.
  */
-export function allowedEmails(): string[] {
-  return (process.env.ALLOWED_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-}
+export const isStaffEmail = cache(
+  async (email: string | null | undefined): Promise<boolean> => {
+    if (!email) return false;
 
-export function isAllowedEmail(email: string | null | undefined): boolean {
-  if (!email) return false;
+    const supabase = createServiceClient();
 
-  const list = allowedEmails();
+    const { data, error } = await supabase
+      .from("staff_emails")
+      .select("email")
+      .eq("email", email.trim().toLowerCase())
+      .maybeSingle();
 
-  // Sin lista configurada no se deja pasar a nadie. Fallar cerrado y no
-  // abierto: una variable de entorno que se olvidó en Vercel no debe
-  // convertirse en un panel público.
-  if (list.length === 0) return false;
+    if (error) {
+      console.error("[auth] no se pudo verificar staff_emails:", error.message);
+      return false;
+    }
 
-  return list.includes(email.trim().toLowerCase());
-}
+    return data !== null;
+  }
+);

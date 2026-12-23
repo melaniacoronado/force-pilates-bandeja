@@ -120,7 +120,7 @@ Para inputs de texto, NO incluyas el campo \`transcript\` (o ponlo null).
 Para cliente:
 {
   "intent": "cliente",
-  "data": { "nombre": "Pablo", "apellido": "Fernández", "email": "pablo@gmail.com" },
+  "data": { "nombre": "Pablo", "apellido": "Fernández", "email": "pablo.fernandez@example.com" },
   "warnings": []
 }
 

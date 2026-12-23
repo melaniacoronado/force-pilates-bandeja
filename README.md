@@ -81,7 +81,9 @@ Searching "Ana" with an OR-ilike returned thirty rows: Mariana, Susana, every `a
 
 The admin pages read through Supabase with the signed-in user's session, so Postgres RLS is the gate. `service_role` never reaches the browser; it stays in the webhook, the sync cron and the FitTune executor, each behind either a session check or its own shared secret, compared in constant time.
 
-Authorization is an explicit allowlist (`ALLOWED_EMAILS`), not merely "has a valid Supabase session" — a Supabase project accepts signups from any address by default. Every check fails closed: a missing environment variable denies access rather than granting it.
+Authorization lives in the database rather than in the app, because the app isn't the only door to the data. Supabase's anon key ships in the browser bundle by design, and a project accepts signups from any address unless told otherwise — so a check that only exists in Next.js leaves `/rest/v1/clients` wide open to anyone willing to register and call the API directly.
+
+So the staff list is a table, and every RLS policy asks the same question through a `SECURITY DEFINER` function with a pinned `search_path`. Postgres and the app authorize against one list, and a view that would otherwise bypass RLS entirely runs as `security_invoker`. Every check fails closed: a missing row, a missing variable or an unreachable database denies access instead of granting it.
 
 ## Stack
 
@@ -107,7 +109,11 @@ npm run dev
 
 Then, in the Supabase SQL editor, run [`supabase/schema.sql`](./supabase/schema.sql) followed by the files in [`supabase/migrations/`](./supabase/migrations) in filename order. The schema ships with a small set of fake clients so the inbox has something to render.
 
-Set `ALLOWED_EMAILS` to your own address, open `/login` and request a magic link.
+Add yourself to the staff list, then open `/login` and request a magic link:
+
+```sql
+insert into staff_emails (email) values ('you@example.com');
+```
 
 Full setup — WhatsApp Business API, VAPID keys, QStash, deployment — is in [`docs/setup.md`](./docs/setup.md).
 

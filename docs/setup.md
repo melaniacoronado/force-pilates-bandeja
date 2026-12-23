@@ -18,18 +18,27 @@ Each section is independent. The app runs with only Supabase and Gemini configur
 
 ### Access to the panel
 
-Authorization is an explicit allowlist, because a Supabase project accepts signups from any address by default:
+Who may enter is a row in `staff_emails`, not an environment variable. The same table backs the RLS policies through `is_staff()`, so the database and the app authorize against one list — and anyone hitting Supabase's REST API directly is held to it too.
+
+```sql
+insert into staff_emails (email, nota)
+values ('you@example.com', 'owner');
+```
+
+Lowercase: `is_staff()` compares against `lower()`.
 
 ```bash
-ALLOWED_EMAILS=you@example.com,colleague@example.com
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
 ```
 
-With that set, open `/login`, enter an address from the list and follow the magic link. Addresses outside the list get the same "if that address has access, the link is on its way" response — the form does not reveal who works there.
+Then open `/login`, enter that address and follow the magic link. Addresses outside the list get the same "if that address has access, the link is on its way" response — the form does not reveal who works there.
 
-For production, point **Authentication → URL Configuration → Site URL** at your domain and add `https://your-domain/auth/confirm` to the redirect allowlist, or the links will bounce back to localhost.
+Two more things in the Supabase dashboard:
 
-> Nothing is left open on purpose: with `ALLOWED_EMAILS` unset, nobody gets in.
+- **Authentication → Providers → Email** → turn **Enable signups** off. Accounts are then created from the SQL editor or by invitation, not by whoever finds the project URL.
+- **Authentication → URL Configuration** → set **Site URL** to your domain and add `https://your-domain/auth/confirm` to the redirect allowlist, or production links bounce back to localhost.
+
+> Nothing is left open on purpose: an empty `staff_emails`, a missing variable or an unreachable database all deny access rather than granting it.
 
 ## 2. Gemini (the parser)
 
@@ -46,15 +55,15 @@ The free tier covers this workload comfortably and needs no card on file.
 curl -X POST http://localhost:3000/api/parse \
   -H "Content-Type: application/json" \
   -b "$(cat cookies.txt)" \
-  -d '{"message": "Agrego tu usuario Pablo Fernández, correo pablo@gmail.com"}'
+  -d '{"message": "Agrego tu usuario Pablo Fernández, correo pablo.fernandez@example.com"}'
 ```
 
 Messages worth trying, and what each one exercises:
 
 | Message | What it tests |
 |---|---|
-| `Agrego tu usuario Pablo Fernández, correo pablo@gmail.com` | new client, happy path |
-| `Agrega a Sofía con email sofia@hotmail.com` | missing surname |
+| `Agrego tu usuario Pablo Fernández, correo pablo.fernandez@example.com` | new client, happy path |
+| `Agrega a Sofía con email sofia@example.com` | missing surname |
 | `Te agrego paquete de 12 clases a Mariana López, pago transferencia` | membership, happy path |
 | `Le pongo paquete de 10 clases a Mariana, transferencia` | package not in the catalog → snapped or flagged |
 | `Sesión de prueba para Camila Ortega, pagó efectivo $250` | trial session with an explicit price |

@@ -1,8 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { isAllowedEmail } from "@/lib/auth/allowlist";
-
 /**
  * Rutas que se sirven sin sesión.
  *
@@ -26,11 +24,16 @@ function isPublicPath(pathname: string): boolean {
 }
 
 /**
- * Refresca la sesión en cada request y bloquea lo que no sea público.
+ * Refresca la sesión en cada request y manda a /login lo que no sea público.
  *
  * Tiene que correr en middleware y no solo en las páginas: los Server
  * Components no pueden escribir cookies, así que el token refrescado se
  * perdería y Fátima tendría que volver a entrar cada hora.
+ *
+ * Aquí solo se comprueba que HAYA sesión. Si el correo es de staff lo deciden
+ * `getCurrentUser()` en cada página y las políticas RLS en la base — ambos
+ * consultan la tabla staff_emails, y hacer esa consulta en cada request del
+ * middleware (incluidos assets y navegaciones) sería pagarla de más.
  */
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -70,17 +73,6 @@ export async function updateSession(request: NextRequest) {
     loginUrl.pathname = "/login";
     // Para devolver a Fátima a donde iba después de entrar.
     loginUrl.searchParams.set("next", pathname);
-    return NextResponse.redirect(loginUrl);
-  }
-
-  // Segunda barrera: aunque alguien consiga una sesión válida de Supabase
-  // (el proyecto acepta registros por default), solo los correos del staff
-  // entran. La lista vive en ALLOWED_EMAILS.
-  if (user && !isAllowedEmail(user.email) && !isPublicPath(pathname)) {
-    await supabase.auth.signOut();
-    const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = "/login";
-    loginUrl.searchParams.set("error", "not-allowed");
     return NextResponse.redirect(loginUrl);
   }
 
