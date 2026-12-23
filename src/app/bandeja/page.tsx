@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth/session";
 import { BandejaClient } from "./bandeja-client";
 import type { PendingActionRow } from "@/lib/types";
+import { UserMenu } from "@/components/user-menu";
 
 // SSR siempre — datos frescos en cada visita.
 // Realtime se encarga del resto en el cliente.
@@ -56,6 +57,7 @@ export default async function BandejaPage() {
     <BandejaClient
       initialActions={(pending ?? []) as PendingActionRow[]}
       initialCounts={counts}
+      userMenu={<UserMenu />}
     />
   );
 }

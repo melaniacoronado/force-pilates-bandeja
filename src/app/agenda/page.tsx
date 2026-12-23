@@ -10,6 +10,7 @@ import {
 } from "@/lib/catalog";
 import type { AgendaDay, AgendaPerson, AgendaSlot, Coach } from "@/lib/types";
 import { AgendaClient } from "./agenda-client";
+import { UserMenu } from "@/components/user-menu";
 
 // Mismo combo que /clientes y /bandeja: data siempre fresca.
 export const dynamic = "force-dynamic";
@@ -221,6 +222,7 @@ export default async function AgendaPage() {
       pastDays={pastDays}
       lastSync={lastSync}
       coaches={coaches}
+      userMenu={<UserMenu />}
     />
   );
 }

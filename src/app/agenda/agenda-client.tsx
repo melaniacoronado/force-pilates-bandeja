@@ -57,11 +57,13 @@ export function AgendaClient({
   pastDays = [],
   lastSync,
   coaches: initialCoaches,
+  userMenu,
 }: {
   days: AgendaDay[];
   pastDays?: AgendaDay[];
   lastSync: LastSyncInfo | null;
   coaches: Coach[];
+  userMenu?: React.ReactNode;
 }) {
   // Día pasado abierto en el sheet de historial (null = cerrado).
   const [pastFecha, setPastFecha] = useState<string | null>(null);
@@ -88,7 +90,7 @@ export function AgendaClient({
 
   return (
     <div className="min-h-screen bg-background">
-      <AppHeader />
+      <AppHeader userMenu={userMenu} />
       <main className="container mx-auto max-w-2xl px-4 pb-24 sm:px-6">
         {/* ── BARRA DE SYNC (misma posición que /clientes: bajo el header) ── */}
         <div className="flex justify-end pt-5 pb-3">

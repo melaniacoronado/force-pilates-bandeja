@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 interface Props {
   initialClientes: ClienteListItem[];
   lastSync: LastSyncInfo | null;
+  userMenu?: React.ReactNode;
 }
 
 type Filter = "all" | "activo" | "con_creditos" | "vence_pronto" | "sin_paquete";
@@ -51,7 +52,7 @@ function tieneCreditosDisponibles(c: ClienteListItem): boolean {
   return typeof c.sesiones_restantes === "number" && c.sesiones_restantes > 0;
 }
 
-export function ClientesClient({ initialClientes, lastSync }: Props) {
+export function ClientesClient({ initialClientes, lastSync, userMenu }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("con_creditos");
   const [sort, setSort] = useState<Sort>("reciente");
@@ -114,7 +115,7 @@ export function ClientesClient({ initialClientes, lastSync }: Props) {
   return (
     <div className="min-h-screen bg-background">
       {/* ── HEADER ─────────────────────────────────────────────── */}
-      <AppHeader />
+      <AppHeader userMenu={userMenu} />
 
       <main className="mx-auto max-w-2xl px-4 sm:px-6 pb-24">
         {/* ── BARRA DE SYNC (misma posición que /agenda: bajo el header) ── */}

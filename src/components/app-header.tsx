@@ -1,7 +1,6 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { UserMenu } from "@/components/user-menu";
 
 /**
  * Banner superior compartido por las 3 páginas (Bandeja, Agenda, Clientes).
@@ -12,11 +11,22 @@ import { UserMenu } from "@/components/user-menu";
  * IDÉNTICOS y a la misma altura en todas.
  *
  * La parte izquierda (logo + título) es fija. La derecha siempre incluye el
- * ThemeToggle y el menú de usuario; cada página puede inyectar acciones extra
+ * ThemeToggle; cada página puede inyectar acciones extra
  * (ej. estado del bot + campana en Bandeja) vía el prop `actions`, que se
  * renderizan ANTES del ThemeToggle.
+ *
+ * `userMenu` llega como slot y no se renderiza aquí dentro porque lee la
+ * sesión en el servidor, y las tres páginas montan este header desde
+ * componentes de cliente: importarlo aquí arrastraría next/headers al bundle
+ * del browser y el build falla. Cada página pasa <UserMenu /> ya renderizado.
  */
-export function AppHeader({ actions }: { actions?: ReactNode }) {
+export function AppHeader({
+  actions,
+  userMenu,
+}: {
+  actions?: ReactNode;
+  userMenu?: ReactNode;
+}) {
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/85 backdrop-blur-xl">
       <div className="mx-auto max-w-2xl px-4 sm:px-6">
@@ -42,7 +52,7 @@ export function AppHeader({ actions }: { actions?: ReactNode }) {
           <div className="flex items-center gap-1.5">
             {actions}
             <ThemeToggle />
-            <UserMenu />
+            {userMenu}
           </div>
         </div>
       </div>

@@ -27,6 +27,7 @@ interface Counts {
 interface Props {
   initialActions: PendingActionRow[];
   initialCounts: Counts;
+  userMenu?: React.ReactNode;
 }
 
 type Filter = "all" | "cliente" | "membresia" | "reserva";
@@ -219,6 +220,7 @@ export function BandejaClient({ initialActions }: Props) {
     <div className="min-h-screen bg-background">
       {/* ── HEADER ─────────────────────────────────────────────── */}
       <AppHeader
+        userMenu={userMenu}
         actions={
           <>
             {/* Bot status — solo sm+ */}

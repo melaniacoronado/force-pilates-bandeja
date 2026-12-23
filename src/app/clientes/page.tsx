@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth/session";
 import { originLabel } from "@/lib/catalog";
 import { ClientesClient } from "./clientes-client";
 import type { ClienteListItem } from "@/lib/types";
+import { UserMenu } from "@/components/user-menu";
 
 // Mismo combo que /bandeja: data siempre fresca, sin cache en ninguna capa.
 export const dynamic = "force-dynamic";
@@ -65,5 +66,11 @@ export default async function ClientesPage() {
       }
     : null;
 
-  return <ClientesClient initialClientes={clientes} lastSync={lastSync} />;
+  return (
+    <ClientesClient
+      initialClientes={clientes}
+      lastSync={lastSync}
+      userMenu={<UserMenu />}
+    />
+  );
 }
