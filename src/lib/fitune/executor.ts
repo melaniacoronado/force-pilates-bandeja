@@ -14,6 +14,7 @@ import type { Package, ClassType, UiPaymentMethod } from "@/lib/catalog";
 import { snapHourToSchedule } from "@/lib/catalog";
 import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
 import { ensureFituneSession } from "./auth";
+import { IS_DEMO, simulateFituneStep } from "@/lib/demo";
 
 // El admin de FitTune vive bajo /admin/app/... (no solo /app/...). Las URLs
 // reales son: /admin/app/clients, /admin/app/calendar, etc. El mapeo original
@@ -41,6 +42,8 @@ export interface CrearClientePayload {
 export async function crearCliente(
   payload: CrearClientePayload
 ): Promise<FituneResult> {
+  if (IS_DEMO) return simulateFituneStep("crearCliente");
+
   let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
   try {
     const ctx = await getAuthenticatedContext();
@@ -237,6 +240,8 @@ const METODO_LABEL: Record<UiPaymentMethod, string> = {
 export async function asignarMembresia(
   payload: AsignarMembresiaPayload
 ): Promise<FituneResult> {
+  if (IS_DEMO) return simulateFituneStep("asignarMembresia");
+
   let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
   try {
     const ctx = await getAuthenticatedContext();
@@ -552,6 +557,9 @@ export async function registrarReserva(
       `[fitune:registrarReserva] Hora ajustada: ${payload.hora} → ${horaResolved}`
     );
   }
+
+  // Después del snap a propósito: en demo una hora inválida también se rechaza.
+  if (IS_DEMO) return simulateFituneStep("registrarReserva");
 
   let browser: Awaited<ReturnType<typeof getAuthenticatedContext>>["browser"] | null = null;
   try {

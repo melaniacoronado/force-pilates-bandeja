@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { startSyncJob, kickTick } from "@/lib/fitune/sync-job";
 import { secretsMatch } from "@/lib/auth/secrets";
+import { IS_DEMO } from "@/lib/demo";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -35,6 +36,9 @@ export async function POST(req: NextRequest) {
   if (!secretsMatch(secret, process.env.SYNC_SECRET)) {
     return new NextResponse("unauthorized", { status: 401 });
   }
+
+  // 200 y no error: QStash reintentaría una corrida que no debe existir.
+  if (IS_DEMO) return NextResponse.json({ skipped: "demo" });
 
   // No solapar corridas: si ya hay un job corriendo, salimos sin arrancar otro.
   const supabase = createServiceClient();

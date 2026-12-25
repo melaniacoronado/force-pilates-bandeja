@@ -32,6 +32,7 @@ import {
   type ClassType,
 } from "@/lib/catalog";
 import type { ComboStepStatus, PendingActionRow } from "@/lib/types";
+import { IS_DEMO } from "@/lib/demo";
 import {
   confirmAction,
   discardAction,
@@ -43,6 +44,10 @@ import {
 } from "@/app/bandeja/actions";
 import { cn } from "@/lib/utils";
 import { SwipeableCard } from "@/components/bandeja/swipeable-card";
+
+// En demo no se dice "enviado": el paso de FitTune no ocurre.
+const SENDING_LABEL = IS_DEMO ? "Simulando en FitTune…" : "Enviando a FitTune…";
+const SENT_LABEL = IS_DEMO ? "Listo (FitTune simulado)" : "Enviado a FitTune";
 
 interface Props {
   action: PendingActionRow;
@@ -189,7 +194,7 @@ function SingleActionCard({ action, highlighted = false }: Props) {
       } else if (action.type === "reserva" && selectedClientId) {
         result = await confirmAction(action.id, { type: "reserva", cliente_id: selectedClientId, clase: form.clase as ClassType, fecha: form.fecha ?? "", hora: form.hora ?? "" });
       }
-      if (result?.ok) { toast.success("Enviado a FitTune"); setDone("confirmed"); }
+      if (result?.ok) { toast.success(SENT_LABEL); setDone("confirmed"); }
       else toast.error(result?.error ?? "Error desconocido");
       setBusy(null);
     });
@@ -264,7 +269,7 @@ function SingleActionCard({ action, highlighted = false }: Props) {
           >
             <Loader2 className="w-4 h-4 animate-spin" />
             <span className="text-[13px] font-semibold tracking-tight">
-              {busy === "confirm" ? "Enviando a FitTune…" : "Descartando…"}
+              {busy === "confirm" ? SENDING_LABEL : "Descartando…"}
             </span>
           </div>
         </div>
@@ -670,7 +675,7 @@ function RetryCard({
     setBusy("retry");
     startTransition(async () => {
       const r = await retryFitune(action.id);
-      if (r.ok) { toast.success("FitTune procesó la acción"); onDone(); }
+      if (r.ok) { toast.success(IS_DEMO ? SENT_LABEL : "FitTune procesó la acción"); onDone(); }
       else toast.error(r.error ?? "Reintento falló");
       setBusy(null);
     });
@@ -715,7 +720,7 @@ function RetryCard({
           >
             <Loader2 className="w-4 h-4 animate-spin" />
             <span className="text-[13px] font-semibold tracking-tight">
-              {busy === "retry" ? "Reintentando en FitTune…" : "Marcando como hecho…"}
+              {busy === "retry" ? (IS_DEMO ? SENDING_LABEL : "Reintentando en FitTune…") : "Marcando como hecho…"}
             </span>
           </div>
         </div>
@@ -1015,7 +1020,7 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
     setBusy("confirm");
     startTransition(async () => {
       const result = await confirmAction(action.id, payload);
-      if (result?.ok) { toast.success("Enviado a FitTune"); setDone("confirmed"); }
+      if (result?.ok) { toast.success(SENT_LABEL); setDone("confirmed"); }
       else toast.error(result?.error ?? "Error desconocido");
       setBusy(null);
     });
@@ -1109,7 +1114,7 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
             )}>
               <Loader2 className="w-4 h-4 animate-spin" />
               <span className="text-[13px] font-semibold tracking-tight">
-                {busy === "discard" ? "Descartando…" : busy === "retry" ? "Reintentando…" : "Enviando a FitTune…"}
+                {busy === "discard" ? "Descartando…" : busy === "retry" ? "Reintentando…" : SENDING_LABEL}
               </span>
             </div>
           </div>

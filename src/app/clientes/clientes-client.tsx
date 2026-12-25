@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Search, X, Users as UsersIcon, Sparkles, AlertTriangle, ArrowUpDown } from "lucide-react";
 import { AppHeader } from "@/components/app-header";
+import { IS_DEMO } from "@/lib/demo";
 import { ClienteCard } from "@/components/clientes/cliente-card";
 import { SyncButton, type LastSyncInfo } from "@/components/clientes/sync-button";
 import type { ClienteListItem } from "@/lib/types";
@@ -120,7 +121,7 @@ export function ClientesClient({ initialClientes, lastSync, userMenu }: Props) {
       <main className="mx-auto max-w-2xl px-4 sm:px-6 pb-24">
         {/* ── BARRA DE SYNC (misma posición que /agenda: bajo el header) ── */}
         <div className="flex justify-end pt-5 pb-3">
-          <SyncButton lastSync={lastSync} />
+          {!IS_DEMO && <SyncButton lastSync={lastSync} />}
         </div>
 
         {/* ── HERO ───────────────────────────────────────────────── */}

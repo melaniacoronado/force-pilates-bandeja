@@ -1,6 +1,7 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { DemoBanner } from "@/components/demo-banner";
 
 /**
  * Banner superior compartido por las 3 páginas (Bandeja, Agenda, Clientes).
@@ -56,6 +57,7 @@ export function AppHeader({
           </div>
         </div>
       </div>
+      <DemoBanner />
     </header>
   );
 }

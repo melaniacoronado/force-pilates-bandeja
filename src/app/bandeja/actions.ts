@@ -8,6 +8,7 @@ import type { ComboProgress } from "@/lib/types";
 import { buildSuccessPushBody, sendPushToFatima } from "@/lib/push";
 import { getMexicoToday } from "@/lib/dates";
 import { requireUserInAction } from "@/lib/auth/session";
+import { IS_DEMO, fituneSuccessResponse } from "@/lib/demo";
 // El ejecutor de FitTune se importa dinámicamente para evitar que webpack
 // analice playwright-core en build time (es un binario nativo, no bundleable).
 // Los imports se resuelven en runtime, solo cuando confirmAction los necesita.
@@ -276,7 +277,7 @@ async function notifySuccess(
     });
 
     await sendPushToFatima({
-      title: push.title,
+      title: IS_DEMO ? `Demo · ${push.title}` : push.title,
       body: push.body,
     });
   } catch (err) {
@@ -596,7 +597,7 @@ async function confirmCombo(
     .update({
       status: allDone ? "confirmed" : "fitune_pending",
       confirmed_at: allDone ? new Date().toISOString() : null,
-      fitune_response: allDone ? {} : null,
+      fitune_response: allDone ? fituneSuccessResponse() : null,
       fitune_error: allDone
         ? null
         : `Acción parcial — falló: ${failedSteps.join(", ")}`.slice(0, 500),
@@ -732,7 +733,7 @@ export async function confirmAction(
       .update({
         status: "confirmed",
         confirmed_at: new Date().toISOString(),
-        fitune_response: {},
+        fitune_response: fituneSuccessResponse(),
       })
       .eq("id", pendingId);
 
@@ -928,7 +929,7 @@ async function retryCombo(
     .update({
       status: allDone ? "confirmed" : "fitune_pending",
       confirmed_at: allDone ? new Date().toISOString() : null,
-      fitune_response: allDone ? {} : null,
+      fitune_response: allDone ? fituneSuccessResponse() : null,
       fitune_error: allDone
         ? null
         : `Acción parcial — falló: ${failedSteps.join(", ")}`.slice(0, 500),
@@ -1036,7 +1037,7 @@ export async function retryFitune(
     .update({
       status: "confirmed",
       confirmed_at: new Date().toISOString(),
-      fitune_response: {},
+      fitune_response: fituneSuccessResponse(),
       fitune_error: null,
     })
     .eq("id", pendingId);

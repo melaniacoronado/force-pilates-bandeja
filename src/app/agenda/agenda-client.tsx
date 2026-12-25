@@ -31,6 +31,7 @@ import { toast } from "sonner";
 import { SyncButton, type LastSyncInfo } from "@/components/clientes/sync-button";
 import type { AgendaDay, AgendaSlot, Coach } from "@/lib/types";
 import { AppHeader } from "@/components/app-header";
+import { IS_DEMO } from "@/lib/demo";
 import { originLabel, inferClassByWeekday } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
 import {
@@ -94,7 +95,7 @@ export function AgendaClient({
       <main className="container mx-auto max-w-2xl px-4 pb-24 sm:px-6">
         {/* ── BARRA DE SYNC (misma posición que /clientes: bajo el header) ── */}
         <div className="flex justify-end pt-5 pb-3">
-          <SyncButton lastSync={lastSync} />
+          {!IS_DEMO && <SyncButton lastSync={lastSync} />}
         </div>
 
         {/* Hero */}

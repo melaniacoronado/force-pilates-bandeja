@@ -40,6 +40,7 @@ import type {
   BrowserContextOptions,
 } from "playwright-core";
 import { createServiceClient } from "@/lib/supabase/server";
+import { IS_DEMO } from "@/lib/demo";
 
 /**
  * Error lanzado cuando la sesión persistida no existe o está vencida.
@@ -260,6 +261,12 @@ export async function getAuthenticatedContext(): Promise<{
   browser: Browser;
   context: BrowserContext;
 }> {
+  // Única puerta al browser: si algún camino olvida revisar el modo demo, se
+  // detiene aquí en vez de llegar a FitTune.
+  if (IS_DEMO) {
+    throw new Error("Modo demo: FitTune está desactivado");
+  }
+
   const supabase = createServiceClient();
 
   const { data, error } = await supabase

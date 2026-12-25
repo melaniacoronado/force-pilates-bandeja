@@ -13,6 +13,7 @@
  * reservas) o un lote de créditos (5) caben de sobra.
  */
 
+import { IS_DEMO } from "@/lib/demo";
 import { Client as QStashClient } from "@upstash/qstash";
 import { createServiceClient } from "@/lib/supabase/server";
 import { runClientsSync } from "./run-clients-sync";
@@ -171,6 +172,8 @@ export async function cancelRunningSyncJobs(): Promise<number> {
 export async function startSyncJob(
   trigger: "manual" | "scheduled"
 ): Promise<string | null> {
+  if (IS_DEMO) return null; // no hay FitTune del cual sincronizar
+
   const supabase = createServiceClient();
   const { data: existing } = await supabase
     .from("sync_jobs")
