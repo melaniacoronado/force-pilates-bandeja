@@ -123,6 +123,14 @@ Add yourself to the staff list, then open `/login` and request a magic link:
 insert into staff_emails (email) values ('you@example.com');
 ```
 
+To fill the inbox, client list and schedule with invented data dated from today:
+
+```bash
+npm run seed:demo
+```
+
+It replaces what is there, so it checks first: it refuses to run outside demo mode, or if any client, reservation or message holds an email that isn't `@example.com`.
+
 Full setup — WhatsApp Business API, VAPID keys, QStash, deployment — is in [`docs/setup.md`](./docs/setup.md).
 
 ## Project layout

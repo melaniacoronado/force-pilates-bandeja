@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "fitune:capture": "tsx scripts/fitune-capture-session.ts",
-    "sync:schedule": "tsx scripts/setup-sync-schedule.ts"
+    "sync:schedule": "tsx scripts/setup-sync-schedule.ts",
+    "seed:demo": "tsx scripts/seed-demo.ts"
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
