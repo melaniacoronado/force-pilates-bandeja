@@ -8,7 +8,7 @@
 -- Mecanismo: igual que clientes — se scrapea el reporte de Metabase de FitTune
 -- vía Browserbase (cf_clearance atado a IP residencial) y se hace upsert
 -- NO destructivo en `memberships`. Dedup por (client_id + paquete + fecha_inicio)
--- — decisión de Mel 2026-06-09 (el reporte puede no traer un ID único de venta).
+-- porque el reporte puede no traer un ID único de venta.
 --
 -- NO borra membresías locales ausentes del export (las creadas por la bandeja
 -- deben preservarse). Solo inserta nuevas y actualiza campos cambiados.

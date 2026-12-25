@@ -2,7 +2,7 @@
  * executor.ts
  * Ejecuta acciones en FitTune usando Playwright.
  *
- * Basado en fitune-map.md — sesión de mapeo 2026-05-11 con Fátima.
+ * Las rutas y selectores están documentados en fitune-map.md.
  *
  * Tres flujos:
  *   1. crearCliente       → /app/clients/single_invite
@@ -16,10 +16,7 @@ import { getAuthenticatedContext, FituneSessionExpiredError } from "./browser";
 import { ensureFituneSession } from "./auth";
 import { IS_DEMO, simulateFituneStep } from "@/lib/demo";
 
-// El admin de FitTune vive bajo /admin/app/... (no solo /app/...). Las URLs
-// reales son: /admin/app/clients, /admin/app/calendar, etc. El mapeo original
-// que armamos con Fátima estaba sin el prefijo /admin — confirmado el
-// 2026-05-13 por la URL post-login: https://admin.fitune.io/admin/app/home
+// El admin vive bajo /admin/app/..., no /app/... (ej. /admin/app/clients).
 const BASE = "https://admin.fitune.io/admin";
 
 // ─── Resultado estándar ────────────────────────────────────────────────────
@@ -55,7 +52,6 @@ export async function crearCliente(
     // `/clients/single_invite` redirige a `/clients/invite` que es un CHOOSER
     // con dos cards: "Añadir un nuevo contacto" vs "Añade varios contactos
     // a la vez". Hay que clickear el primero para llegar al form real.
-    // Descubrimiento: 2026-05-13 vía session viewer de Browserbase.
     console.log("[fitune:crearCliente] Navegando al chooser de contactos...");
     await page.goto(`${BASE}/app/clients/invite`, {
       waitUntil: "domcontentloaded",
@@ -75,8 +71,7 @@ export async function crearCliente(
     console.log("[fitune:crearCliente] Click en card hecho. URL:", page.url());
 
     // Esperar a que Vue/React hidrate y monte el form. En Browserbase puede
-    // ser lento, por eso 60s. Usamos el id real `#inputName` que Mel confirmó
-    // inspeccionando en su Chrome el 2026-05-13.
+    // ser lento, por eso 60s. `#inputName` es el id real del campo.
     let formAppeared = false;
     try {
       await page.waitForSelector('input#inputName', {
@@ -163,7 +158,7 @@ export async function crearCliente(
       );
     }
 
-    // Llenar campos por id (confirmados con Mel inspeccionando en su Chrome).
+    // Llenar campos por id.
     // Caemos a placeholder como fallback por si algún id cambia.
     await page
       .locator('input#inputName, input[placeholder="Ingresa un nombre"]')
@@ -285,7 +280,6 @@ export async function asignarMembresia(
     // los 4 tabs juntos (Reservas / Membresías / Facturas / Detalles) — ese
     // contenedor solo existe en el perfil.
     // FitTune NO usa role="tab", son <a>/<div> con estilos.
-    // Descubrimiento: 2026-05-13 vía session viewer de Browserbase.
     console.log("[fitune:asignarMembresia] Click en tab Membresías (del perfil)...");
     const tabsContainer = page
       .locator("div, nav, ul")
@@ -322,28 +316,18 @@ export async function asignarMembresia(
     // contenedor con HEADING ("1 SESION") y CARD con info ("Una-vez • $250 •
     // 1 crédito"). El click debe ser en el card, NO en el heading.
     //
-    // BUG histórico (2026-05-14): la xpath previa
-    //   `ancestor::*[1]/following::*[contains(., "crédito")][1]`
-    // saltaba al SIGUIENTE contenedor (siguiente paquete) en lugar de quedarse
-    // en el del paquete buscado. Resultado: pedir "1 Sesión" terminaba
-    // clickeando "BDAY🎉" — el card inmediatamente posterior en DOM.
-    //
-    // Fix: usar filter chain de Playwright para encontrar el contenedor más
-    // específico que tenga AMBOS el heading exacto Y el texto de precio.
-    // `.last()` selecciona el match más profundo (el más específico) en DOM
-    // order, evitando subir al wrapper de TODO el modal.
+    // Buscamos el contenedor que tenga a la vez el heading exacto y el precio.
+    // Una xpath con `following::` se pasa al paquete siguiente y asigna el
+    // equivocado. `.last()` toma el match más profundo y evita el wrapper del
+    // modal completo.
     const labelPaquete = PAQUETE_LABEL[payload.paquete];
     console.log("[fitune:asignarMembresia] Buscando card del paquete:", labelPaquete);
 
-    // DIAG previo: capturar qué textos hay en pantalla AHORA mismo (antes de
-    // intentar matchear). Si "1 SESION" no aparece en este snapshot, sabemos
-    // que el modal aún no terminó de renderizar O que FitTune usa otro texto.
+    // Diagnóstico: qué textos hay en pantalla antes de buscar. Si el paquete no
+    // aparece, el modal no terminó de renderizar o FitTune cambió el texto.
     //
-    // NOTA (2026-05-15): intenté scope al modal con `getByText("Agregar al
-    // carrito")` pero rompió: ese texto no aparece como esperaba en el DOM.
-    // Volvimos a búsqueda global; la sanity check sigue protegiendo del bug
-    // de BDAY porque verifica que el card seleccionado realmente contenga
-    // el labelPaquete en su texto.
+    // La búsqueda es global porque el modal no tiene un ancla estable; más abajo
+    // se verifica que el card elegido contenga el nombre del paquete.
     const diagPreClick = await page.evaluate(() => {
       const headings = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, strong, b"))
         .map((el) => (el as HTMLElement).innerText?.trim().slice(0, 120))

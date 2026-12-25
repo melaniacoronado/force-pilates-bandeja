@@ -383,7 +383,7 @@ export async function advanceSyncJob(jobId: string): Promise<{ done: boolean }> 
  * Push de "sincronización terminada".
  *
  * `trigger='scheduled'` (cron horario) = SILENCIOSO salvo que haya algo que
- * reportar: decisión de Mel 2026-06-16 — el sync automático corre cada hora, así
+ * reportar: el sync automático corre cada hora, así
  * que un push de "ya estás al día" cada vez serían ~24 al día. Para automáticos
  * solo notificamos si entraron cambios o si falló todo. El sync MANUAL (botón)
  * sí avisa siempre, para dar feedback de que el botón hizo algo.

@@ -6,11 +6,6 @@ import { DemoBanner } from "@/components/demo-banner";
 /**
  * Banner superior compartido por las 3 páginas (Bandeja, Agenda, Clientes).
  *
- * Antes cada página duplicaba este markup con diferencias sutiles (peso de la
- * tipografía, items a la derecha) y Agenda ni siquiera lo tenía → se veía
- * desalineado. Centralizarlo garantiza que el logo + "Force Studio" queden
- * IDÉNTICOS y a la misma altura en todas.
- *
  * La parte izquierda (logo + título) es fija. La derecha siempre incluye el
  * ThemeToggle; cada página puede inyectar acciones extra
  * (ej. estado del bot + campana en Bandeja) vía el prop `actions`, que se

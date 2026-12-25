@@ -1,7 +1,7 @@
 /**
  * /api/sync/cron — RED DE SEGURIDAD (no inicia syncs nuevos).
  *
- * Mel eligió "solo al picar el botón", así que este cron NO arranca corridas:
+ * No arranca corridas (eso lo hacen el botón y /api/sync/scheduled):
  * solo RE-ENCADENA jobs que quedaron atascados en 'running' (ej. si un tick
  * murió a mitad del chain). Corre 1×/día (vercel.json) — suficiente para
  * destrabar; los jobs atascados son raros.

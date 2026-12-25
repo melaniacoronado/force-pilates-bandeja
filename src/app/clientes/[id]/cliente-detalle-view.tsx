@@ -90,7 +90,7 @@ function formatPrecio(n: number | null | undefined): string {
 
 /**
  * Una membresía está "activa" mientras NO haya vencido (fecha_fin >= hoy),
- * AUNQUE ya se hayan consumido todos sus créditos. Pedido de Mel (2026-06-11):
+ * AUNQUE ya se hayan consumido todos sus créditos:
  * un paquete consumido pero vigente debe seguir mostrándose como activo con 0
  * créditos, no caer a "Sin paquete activo". (Coincide con la vista
  * clients_with_active_package del 20260611_active_includes_consumed.sql.)

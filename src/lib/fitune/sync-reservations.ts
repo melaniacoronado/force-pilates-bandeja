@@ -3,7 +3,7 @@
  * Toma el CSV del reporte "Reservas de clases" de FitTune y lo refleja en la
  * tabla `reservations` de Supabase. Alimenta /agenda.
  *
- * Diseño (decisiones con Mel, 2026-06-10):
+ * Diseño:
  *  - Dirección: FitTune → app. NO toca FitTune.
  *  - Dedup/upsert por `fitune_booking_id` ("ID de reserva", ej "ICSAMJ").
  *  - Match de cliente por correo (case-insensitive) → fallback nombre completo

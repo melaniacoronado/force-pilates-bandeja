@@ -1,7 +1,7 @@
 # FitTune — Mapa Técnico de Flujos
 
 > Generado: 2026-05-11  
-> Sesión de mapeo con Fátima (usuaria real) + Mel  
+> Mapeado con la usuaria real del estudio  
 > Base URL: `https://admin.fitune.io`
 
 ---

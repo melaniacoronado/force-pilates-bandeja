@@ -2,11 +2,11 @@
 -- 20260613_class_coaches.sql
 -- Coach por horario de clase en /agenda.
 --
--- Motivación (pedido de Mel 2026-06-13): poder ver QUIÉN da cada clase. Ese dato
+-- Motivación: poder ver QUIÉN da cada clase. Ese dato
 -- NO viene de FitTune, así que vive solo en la app y debe ser editable desde la
 -- UI sin redeploy.
 --
--- Decisiones de Mel:
+-- Reglas:
 --   • Granularidad: por HORARIO (cada slot fecha+hora puede tener su propia coach).
 --   • Cambia por DÍA: la asignación es por fecha concreta (no una plantilla
 --     semanal fija), así que la clave es (fecha, hora) — cada día de la agenda se
@@ -83,7 +83,7 @@ do $$ begin
     for select to authenticated using (true);
 exception when duplicate_object then null; end $$;
 
--- ── 4. Seed del roster inicial (Mel, 2026-06-13) ────────────────────────────
+-- ── 4. Seed del roster inicial ──────────────────────────────────────────────
 -- Idempotente: NO usamos ON CONFLICT porque el índice de unicidad es PARCIAL
 -- (where activo) y eso no sirve como conflict target. Insertamos solo las que
 -- no existan ya como activas.

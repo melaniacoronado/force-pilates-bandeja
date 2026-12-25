@@ -16,7 +16,7 @@ export const PACKAGES = [
 export type Package = (typeof PACKAGES)[number];
 
 /**
- * Precio default por paquete (MXN). Fuente: lista vigente Mel/Fátima 2026-05-27.
+ * Precio default por paquete (MXN). Fuente: lista vigente del estudio.
  *
  * Usado para:
  *  - Autopoblar el input "Precio" en /bandeja cuando Fátima elige paquete.
@@ -333,14 +333,13 @@ export function snapHourToSchedule(
 // CAPACIDAD POR CLASE / SLOT (para la agenda: barra de "lleno")
 // ─────────────────────────────────────────────────────────────────────────────
 /**
- * Cuántos lugares tiene cada clase. Mel indicó que VARÍA por clase, así que esto
- * es configurable en capas (la más específica gana):
+ * Cuántos lugares tiene cada clase. Varía por clase, así que es configurable
+ * en capas (la más específica gana):
  *   1. CAPACITY_BY_SLOT[weekday][hora]  → un slot puntual
  *   2. CAPACITY_BY_WEEKDAY[weekday]     → todo un día
  *   3. DEFAULT_CAPACITY                 → fallback global
  *
- * Config real de Force (confirmada por Mel, 2026-06-10): TODAS las clases tienen
- * 5 lugares, EXCEPTO Mat Pilates (jueves) que caben 10 en todos sus horarios.
+ * Config de Force: todas las clases tienen 5 lugares, excepto Mat Pilates (jueves) que caben 10 en todos sus horarios.
  * Si cambia, tocar solo este bloque — la agenda lo lee de aquí.
  *
  * weekday = índice de Date.getDay() (0=Domingo … 6=Sábado).

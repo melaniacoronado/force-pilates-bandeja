@@ -48,7 +48,7 @@ export async function sendPushToFatima(payload: PushPayload): Promise<void> {
 }
 
 /**
- * Envía un push solo a dispositivos marcados como admin (Mel).
+ * Envía un push solo a dispositivos marcados como admin.
  * Para alertas técnicas (sesión expirada, errores) que Fátima no necesita ver.
  *
  * Importante: si nadie tiene is_admin=true en push_subscriptions, esta función
@@ -142,7 +142,7 @@ async function sendPushFiltered(
 
 /**
  * Construye un body amigable a partir de un row de pending_actions.
- * "Tipo + entidad" según preferencia de Mel.
+ * Formato: "Tipo + entidad".
  */
 export function buildPushBody(action: {
   type: "cliente" | "membresia" | "reserva" | "combo";

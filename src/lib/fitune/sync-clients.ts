@@ -3,7 +3,7 @@
  * Toma el CSV de contactos exportado de FitTune y lo refleja en la tabla
  * `clients` de Supabase.
  *
- * Diseño (decisiones con Mel, 2026-06-08):
+ * Diseño:
  *  - Direccion: FitTune → app. NO toca FitTune.
  *  - Matching: por `fitune_id` primero, fallback por email (case-insensitive).
  *  - NO destructivo: nunca borra clientes locales que no estén en el export.
@@ -266,8 +266,8 @@ function normalizeRow(
   }
 
   const telefonoRaw = cols.phone ? (obj[cols.phone] ?? "").trim() : "";
-  // Metabase formatea el ID numérico con coma de miles ("540,617"). Quitamos
-  // comas y espacios para que matchee con el formato del seed ("540617").
+  // Metabase formatea el ID numérico con coma de miles ("123,456"). Quitamos
+  // comas y espacios para que matchee con el formato del seed ("123456").
   const fituneIdRaw = cols.fituneId
     ? (obj[cols.fituneId] ?? "").replace(/[\s,]/g, "").trim()
     : "";
@@ -321,7 +321,7 @@ export async function syncClientsFromCsv(
 
   if (!cols.email) {
     // Sin columna de email no podemos hacer matching seguro. Abortar con
-    // diagnóstico para que Mel vea los headers reales y ajustemos detectColumns.
+    // los headers reales en el mensaje, para poder ajustar detectColumns.
     throw new Error(
       `No se detectó columna de email en el CSV. ${detail}`
     );

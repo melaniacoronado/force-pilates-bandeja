@@ -5,15 +5,14 @@
  *    ver export-memberships.ts)
  * y refleja las membresías ACTIVAS en la tabla `memberships` de Supabase.
  *
- * ⚠️ 2026-06-21: FitTune migró el reporte a Metabase embebido. Cambió el formato
- * del CSV (los maneja este parser):
- *   · Estado ahora es "Activo"/"Cancelado" (antes "Activa"/"Cancelada").
+ * Formato del CSV:
+ *   · Estado es "Activo"/"Cancelado"; también se acepta "Activa"/"Cancelada".
  *   · Las fechas vienen en formato largo español ("Miércoles, 17 de Junio de 2026
  *     9:17 AM") en "Inicio del último ciclo" / "Finalización del último ciclo",
  *     no DD/MM/YYYY ni "Fecha de inicio".
  *   · Método de pago incluye "Stripe" (= tarjeta) y "Transferencia Bancaria".
  *
- * Decisiones con Mel (2026-06-09):
+ * Diseño:
  *  - Alcance: SOLO filas con Estado="Activo"/"Activa" (las canceladas son
  *    historial con precios viejos inconsistentes y no aparecerían como activas).
  *  - El reporte casi nunca trae el nombre del paquete (137/168 vienen como "-")

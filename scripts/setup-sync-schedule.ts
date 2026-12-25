@@ -9,7 +9,7 @@
  * cron jobs solo corren 1×/día. QStash es externo y permite cualquier frecuencia
  * (ya se usa para encadenar los ticks del sync).
  *
- * Ventana (decisión de Mel 2026-06-16): cada hora de 6–11 am y de 3–8 pm hora de
+ * Ventana: cada hora de 6–11 am y de 3–8 pm hora de
  * Monterrey; el resto del día SIN disparo automático. Son 12 corridas/día.
  *
  * OJO: QStash corre los crons en UTC (no soporta timezone). Nuevo León es UTC−6

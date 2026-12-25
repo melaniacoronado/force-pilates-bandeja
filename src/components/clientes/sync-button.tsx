@@ -48,9 +48,9 @@ interface SyncResult {
 // `sync_jobs` terminado). Así TODOS los usuarios ven el mismo aviso, incluido
 // cuando el sync corre SOLO (cron horario) y ningún navegador estaba sondeando.
 //
-// Lo ÚNICO local por dispositivo es el id del job que cada quien CERRÓ: si Fátima
-// pica la ✕ en su celular, solo se cierra ahí; en el de Mel sigue. Y como cada
-// corrida genera un id nuevo, el aviso reaparece para todos en el siguiente sync.
+// Lo ÚNICO local por dispositivo es el id del job que cada quien CERRÓ: la ✕
+// solo lo cierra en ese dispositivo. Como cada corrida genera un id nuevo, el
+// aviso reaparece para todos en el siguiente sync.
 interface FinishedJob {
   id: string;
   status: "done" | "error";
@@ -97,8 +97,8 @@ function jobResultToSyncResult(
 
 // Lee del servidor el último job done/error y lo publica al módulo. Se llama al
 // montar y cada vez que Realtime avisa que un job terminó (incluido el
-// automático, que ningún navegador estaba sondeando). Decisión de Mel 2026-06-22:
-// se asoma SIEMPRE, en cada corrida (incluido "sin cambios"), como señal de que
+// automático, que ningún navegador estaba sondeando).
+// Se asoma SIEMPRE, en cada corrida (incluido "sin cambios"), como señal de que
 // el sync sigue vivo. El dismissal es por dispositivo (id del job cerrado).
 async function fetchLatestFinishedJob(): Promise<void> {
   const sb = pollSupabase ?? (pollSupabase = createClient());

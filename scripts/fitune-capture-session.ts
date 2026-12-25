@@ -6,7 +6,7 @@
  *
  * Por qué: admin.fitune.io está protegido por Cloudflare Turnstile, que bloquea
  * a Playwright headless desde IPs de Vercel. Solución: loguearse a mano una vez
- * desde una IP residencial (la laptop de Mel), capturar cookies + localStorage,
+ * desde una IP residencial, capturar cookies + localStorage,
  * y dejar que Vercel arranque su Chromium ya autenticado.
  *
  * Cómo correrlo:

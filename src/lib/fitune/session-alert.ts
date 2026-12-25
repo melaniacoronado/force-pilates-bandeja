@@ -1,8 +1,8 @@
 /**
  * session-alert.ts
  *
- * Notifica a Mel (vía Web Push) cuando la sesión de FitTune expira,
- * para que corra `npm run fitune:capture` antes de que Fátima se entere.
+ * Notifica a los admin (vía Web Push) cuando la sesión de FitTune expira, para
+ * regenerarla con `npm run fitune:capture` antes de que afecte a la operación.
  *
  * Throttling: máximo 1 alert cada 30 minutos. Importante porque cuando una
  * sesión expira, normalmente hay varios confirms en cola que fallan en
@@ -18,7 +18,7 @@ const THROTTLE_MS = 30 * 60_000; // 30 min
 /**
  * Helper: dispara notifySessionExpired (await) y luego lanza la excepción.
  * Reemplaza `throw new FituneSessionExpiredError(reason)` en los sitios donde
- * queremos alertar a Mel antes de propagar el error.
+ * queremos alertar a los admin antes de propagar el error.
  *
  * Return type `never` — TypeScript entiende que esta función nunca regresa
  * normalmente, así que el caller no necesita un `return` después.

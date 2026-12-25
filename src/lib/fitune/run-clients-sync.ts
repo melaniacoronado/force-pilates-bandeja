@@ -119,8 +119,8 @@ export async function runClientsSync(
     }
 
     // Push al terminar la sincronización:
-    //  - Con clientes nuevos/actualizados → a TODOS (Fátima + Mel).
-    //  - Sin cambios → solo a Mel (admin), para no spamear a Fátima cada noche.
+    //  - Con clientes nuevos/actualizados → a todos.
+    //  - Sin cambios → solo a los admin, para no saturar.
     const huboCambios = res.inserted > 0 || res.updated > 0;
     if (notify) {
       if (huboCambios) {

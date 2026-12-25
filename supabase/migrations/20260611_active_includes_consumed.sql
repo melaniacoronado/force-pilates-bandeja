@@ -5,9 +5,8 @@
 -- la membresía activa del cliente, con 0 créditos disponibles — no caer a
 -- "Sin paquete activo".
 --
--- Pedido de Mel (2026-06-11): ej. Valeria — clienta nueva, compró Sesión Prueba
--- (1 crédito), reservó y lo gastó. Mientras el paquete no expire, quiere verlo
--- como activo con 0 restantes (la UI ya pinta el 0 en rojo).
+-- Ejemplo: quien compra una Sesión Prueba (1 crédito) y la usa debe verse como
+-- activa con 0 restantes hasta que venza (la UI ya pinta el 0 en rojo).
 --
 -- Antes: la vista exigía `sesiones_usadas < sesiones_totales`, así que al
 -- consumirse caía a "Sin paquete". Ahora solo exige `fecha_fin >= current_date`.

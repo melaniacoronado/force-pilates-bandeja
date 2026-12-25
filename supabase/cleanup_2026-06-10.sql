@@ -1,7 +1,7 @@
 -- ============================================================================
 -- CLEANUP TOTAL  ·  2026-06-10
 -- Borra bandeja + membresías + clientes para re-sincronizar desde cero con el
--- estado ACTUAL de FitTune. IRREVERSIBLE (no hay backup, decisión de Mel).
+-- estado ACTUAL de FitTune. IRREVERSIBLE: no hace backup.
 --
 -- Orden: pending_actions (sin FK) → memberships (FK→clients ON DELETE CASCADE)
 -- → clients. Las membresías igual caerían por el cascade al borrar clients,

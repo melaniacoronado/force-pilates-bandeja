@@ -10,7 +10,7 @@
 -- lleva el conteo exacto (refleja TODAS las reservas, incluidas las que la
 -- bandeja registra), así que lo CONSULTAMOS en vez de recalcular.
 --
--- Decisión con Mel (2026-06-11): FitTune es la fuente de verdad de créditos.
+-- FitTune es la fuente de verdad de créditos.
 -- El sync setea memberships.sesiones_usadas = sesiones_totales - restantes.
 -- ============================================================================
 

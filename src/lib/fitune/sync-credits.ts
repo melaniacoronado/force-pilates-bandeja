@@ -5,14 +5,14 @@
  * /clientes refleje la realidad (incluyendo reservas hechas directo en FitTune
  * por Wellhub/TotalPass/app, que la bandeja nunca ve).
  *
- * Decisión con Mel (2026-06-11): FitTune es la FUENTE DE VERDAD de créditos.
+ * FitTune es la FUENTE DE VERDAD de créditos.
  *   - Su contador ya refleja TODAS las reservas (también las que la bandeja
  *     registra vía registrarReserva, que decrementan en FitTune), así que
  *     sobrescribir sesiones_usadas con el dato real NO duplica conteos.
  *   - Por eso acá SÍ tocamos sesiones_usadas (el sync de membresías nunca lo
  *     hace). Este es el único lugar que lo reconcilia contra FitTune.
  *
- * Cómo se lee (confirmado con screenshot de Mel, cliente 763628):
+ * Cómo se lee:
  *   URL: /admin/app/clients/{fitune_id}/edit
  *   Tab "Membresías" → ciclo "Activo" → "Créditos restantes: X de Y créditos
  *   restantes". También la card de contacto (arriba-izq) muestra "· N créditos"
@@ -34,7 +34,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 const BASE = "https://admin.fitune.io/admin";
 
 /**
- * Cuántos clientes procesar por corrida. FIJO en 5 (decisión de Mel 2026-06-12):
+ * Cuántos clientes procesar por corrida. 5 por default:
  * en SERIE, 5 clientes (~8s c/u ≈ 40s) caben bajo 60s sin trabarse. El resto
  * rota por `credits_synced_at` (los más viejos primero) en las siguientes
  * corridas. Override por env si algún día se quiere más.
@@ -302,7 +302,7 @@ export async function syncCreditsFromFitune(
   //    por cliente). El paralelismo es lo que hace que quepan TODOS en una sola
   //    corrida de 60s (antes, en serie, ~3-5s/cliente no alcanzaba para ~20).
   // SERIAL por default (1): las navegaciones concurrentes trababan el browser de
-  // Steel (confirmado por Mel en el session viewer). En serie es estable; con
+  // Steel. En serie es estable; con
   // MAX_PER_RUN=5 caben de sobra en 60s. Override por env si se quiere paralelo.
   const CONCURRENCY = Math.max(
     1,

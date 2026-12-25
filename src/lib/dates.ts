@@ -6,7 +6,7 @@
  * `new Date().toISOString().slice(0,10)`:
  *   - A las 18:00 MX = 00:00 UTC del día siguiente → "hoy" sale +1 día.
  *   - Gemini interpreta "mañana" como +2 desde el hoy real → reserva caía
- *     en el día equivocado (bug reportado por Mel el 2026-05-20).
+ *     en el día equivocado.
  *
  * Usar SIEMPRE estas funciones en lugar de `toISOString().slice(0, 10)`
  * cuando lo que queremos es "el día calendario donde está el negocio".
@@ -19,7 +19,7 @@ const FORCE_TZ = "America/Mexico_City";
  *
  * Usa Intl.DateTimeFormat con `en-CA` porque ese locale formatea de fábrica
  * en `YYYY-MM-DD` — evita parseo manual de los partes. El TZ explícito
- * blinda contra el runtime (funciona igual en Vercel UTC o en la Mac de Mel).
+ * da el mismo resultado en Vercel (UTC) y en local.
  */
 export function getMexicoToday(): string {
   return new Intl.DateTimeFormat("en-CA", {

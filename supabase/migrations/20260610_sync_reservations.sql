@@ -6,7 +6,7 @@
 -- reporte de FitTune "Reservas de clases" (admin.fitune.io/admin/app/bookings),
 -- un dashboard de Metabase embebido — mismo mecanismo que contactos.
 --
--- Decisiones (con Mel, 2026-06-10):
+-- Diseño:
 --  - Tabla NUEVA y propia (no pending_actions): la bandeja escribe sus reservas
 --    en pending_actions; ÉSTA refleja TODAS las reservas reales de FitTune
 --    (Wellhub, Totalpass, Webapp, etc.). Son fuentes distintas.

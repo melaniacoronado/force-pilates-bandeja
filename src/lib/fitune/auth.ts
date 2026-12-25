@@ -4,8 +4,8 @@
  * desde Supabase en `browser.ts`) sigue siendo válida.
  *
  * Ya NO intentamos login con email/password porque Cloudflare Turnstile bloquea
- * a Playwright headless desde Vercel. El login lo hace Mel manualmente desde su
- * Mac con el script `scripts/fitune-capture-session.ts`.
+ * a Playwright headless desde Vercel. El login se hace a mano con
+ * `scripts/fitune-capture-session.ts`.
  */
 
 import type { Page } from "playwright-core";

@@ -99,12 +99,9 @@ const TYPE_META = {
  * Despacha por tipo. Sin hooks a propósito.
  *
  * Combo tiene un flow propio (3 sub-formularios + sub-status) y se delega a un
- * componente dedicado para no sobrecargar la card. Ese return temprano vivía
- * dentro del mismo componente que declara los hooks, asi que en un render de
- * tipo combo se saltaban los ocho: React los identifica por orden de llamada, y
- * si una card cambiara de tipo reusando la misma posición, tronaría con
- * "rendered fewer hooks than expected". Separar el despacho del componente con
- * estado lo vuelve imposible por construcción.
+ * componente dedicado. El despacho vive aparte porque un return temprano
+ * antes de los hooks cambiaría su orden si una card cambia de tipo, y React
+ * tronaría con "rendered fewer hooks than expected".
  */
 export function ActionCard({ action, highlighted = false }: Props) {
   if (action.type === "combo") {
@@ -839,8 +836,7 @@ function ComboCard({ action, highlighted = false }: ComboCardProps) {
   const [busy, setBusy] = useState<"confirm" | "discard" | "retry" | null>(null);
 
   // Fuentes de hidratación: prioridad confirm_payload (Fátima ya validó) y
-  // fallback a parsed_data (lo que Gemini extrajo). Ver razonamiento extenso
-  // en la sesión 2026-05-27 noche.
+  // fallback a parsed_data (lo que Gemini extrajo).
   const parsed = (action.parsed_data ?? {}) as ComboParsedData;
   const confirmed = (action.confirm_payload ?? null) as ConfirmComboPayload | null;
   const isCombo = confirmed?.type === "combo";

@@ -4,20 +4,16 @@
  *   Analítica → Reportes → "Membresías y packs"
  *   URL: https://admin.fitune.io/admin/app/custom-reports/memberships-and-packs
  *
- * ⚠️ MIGRADO 2026-06-21: FitTune cambió este reporte. Antes era una página NATIVA
- * (/app/user_partner_memberships) con un botón "Exportar" que armaba un CSV en un
- * Blob client-side (lo capturábamos hookeando URL.createObjectURL). AHORA es un
- * dashboard de Metabase embebido en un iframe — idéntico al reporte de contactos.
- * Por eso este archivo pasó al MISMO camino que `export-clients.ts`: leer el JWT
- * del iframe y pedir el CSV directo a la API de embed de Metabase (sin scrapear
- * el grid).
+ * El reporte es un dashboard de Metabase embebido en un iframe, igual que el de
+ * contactos, así que sigue el mismo camino que `export-clients.ts`: leer el JWT
+ * del iframe y pedir el CSV a la API de embed de Metabase, sin scrapear el grid.
  *
  * El botón "..."/nube de descarga del reporte pega a:
  *   https://fitune.metabaseapp.com/api/embed/dashboard/{JWT}/dashcard/2740/card/1816/csv?parameters=...&format_rows=true
  * El {JWT} (token corto) viene en el src del iframe y lleva LOCKED el provider
  * (tenant de Force = 23353) y el rango de fecha (param `date`, un RANGO tipo
  * "2025-07-01~2026-06-21"). Leemos el token y hacemos fetch del CSV.
- * IDs confirmados con captura real desde la sesión de Mel (2026-06-21):
+ * IDs del reporte:
  *   dashboard=727, dashcard=2740, card=1816.
  *
  * Columnas del CSV (Download results, headers en español):
@@ -33,7 +29,7 @@
  *
  * RANGO DE FECHA: usamos "30 días anteriores". El dropdown filtra por "Fecha de
  * compra"; como las membresías duran máximo 1 mes y cada compra/renovación es una
- * FILA NUEVA (confirmado con Mel 2026-06-21), toda activa se compró en los últimos
+ * FILA NUEVA, toda activa se compró en los últimos
  * ~30 días. El sync filtra a Estado=Activo en código. Override: FITUNE_MEMBERSHIPS_RANGE.
  *
  * Por qué Browserbase: admin.fitune.io está tras Cloudflare Turnstile con
@@ -53,7 +49,7 @@ const REPORT_PATH = "/app/custom-reports/memberships-and-packs";
 /**
  * Rango de fecha por defecto = "30 días anteriores".
  * El dropdown filtra por "Fecha de compra". Como las membresías duran máximo 1 mes
- * y cada renovación/compra genera una FILA NUEVA (confirmado con Mel 2026-06-21),
+ * y cada renovación/compra genera una FILA NUEVA,
  * toda membresía activa se compró dentro de los últimos ~30 días → 30 días las
  * pesca todas sin arrastrar las ~132 canceladas que el sync descarta igual.
  */
@@ -229,13 +225,13 @@ async function selectDateRange(
 }
 
 // ─── Camino rápido: API de embed de Metabase ──────────────────────────────────
-// dashboard/dashcard/card estables (capturados 2026-06-21); overridables por env.
+// dashboard/dashcard/card estables; overridables por env.
 const MB_DASHCARD = process.env.FITUNE_MEMBERSHIPS_DASHCARD ?? "2740";
 const MB_CARD = process.env.FITUNE_MEMBERSHIPS_CARD ?? "1816";
 // Query `parameters` = los filtros del dashboard (todos null). Las llaves son los
 // slugs de Metabase con los acentos %-encodeados (membres%C3%ADa = "membresía",
 // m%C3%A9todo_de_pago = "método de pago"). El objeto se URL-encodea una vez para
-// viajar en el query string. Confirmado con request real (2026-06-21).
+// viajar en el query string.
 const MB_PARAMS = encodeURIComponent(
   '{"correo_del_contacto":null,"membres%C3%ADa":null,"m%C3%A9todo_de_pago":null,"estado":null}'
 );

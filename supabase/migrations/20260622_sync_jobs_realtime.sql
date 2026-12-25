@@ -2,7 +2,7 @@
 -- 20260622_sync_jobs_realtime.sql
 -- Habilita Supabase Realtime en `sync_jobs`.
 --
--- Motivación (pedido de Mel 2026-06-22): el aviso de resultados del sync ("X
+-- Motivación: el aviso de resultados del sync ("X
 -- nuevas · Y actualizadas" + nombres) hoy solo lo ve el dispositivo que apretó
 -- "Sincronizar" (se llena vía polling local). Cuando el sync corre SOLO (cron
 -- horario) ningún navegador sondea, así que nadie ve el aviso.

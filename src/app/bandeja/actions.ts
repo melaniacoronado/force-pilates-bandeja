@@ -27,22 +27,17 @@ export interface ClientMatch {
 }
 
 /**
- * Busca clientes por nombre con scoring ponderado.
+ * Busca clientes por nombre con scoring ponderado, para que "Ana" no quede
+ * enterrada entre cada Mariana y Susana que contiene "ana".
  *
- * Problema viejo: con "Ana", la query OR-ilike devolvía 30+ matches con
- * "ana" como substring (Mariana, Susana, ananias@…) y el scoring les daba
- * el mismo peso, produciendo un listado kilométrico en /bandeja.
- *
- * Scoring nuevo por token (suma sobre todos los tokens del input):
+ * Puntos por token (se suman todos los tokens del input):
  *   +100  exact match con nombre o apellido (token === "Ana" y nombre === "Ana")
  *   +50   prefix match (nombre startsWith token, "Ana" → "Ana García")
  *   +30   email startsWith (token === "ana", email === "ana@...")
  *   +10   infijo en nombre/apellido (Mariana, Susana)
  *   +5    infijo en email
  *
- * Esto deja a "Ana García" arriba de "Susana López", y a "Ana Pérez" arriba
- * de "Mariana Hdz", de forma consistente. Limit duro a 50 para que aun en
- * el peor caso el payload sea razonable.
+ * MAX_MATCHES acota el payload en el peor caso.
  */
 const MAX_MATCHES = 50;
 
@@ -149,7 +144,7 @@ interface ConfirmReservationPayload {
  * Combo: varias acciones encadenadas. 3 variantes (`kind`):
  *
  * - "cliente+membresia+reserva" — cliente NUEVO + membresía + reserva.
- *     Lo que existía hasta 2026-05-27. Sin cliente_id (se crea en el flow).
+ *     Sin cliente_id: se crea en el flow.
  *
  * - "cliente+membresia" — cliente NUEVO + membresía, SIN reserva.
  *     Variante para "agregar cliente y darle paquete" sin agendar.
@@ -352,8 +347,7 @@ async function executeFituneFromPayload(
 /**
  * Helper: pausa entre acciones consecutivas en FitTune. Damos tiempo a que la
  * UI de FitTune indexe al cliente recién creado antes de buscarlo por nombre
- * para asignarle membresía. Empíricamente 2.5s es suficiente; subir si vemos
- * misses.
+ * para asignarle membresía. 2.5s alcanza en la práctica.
  */
 function sleepMs(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -703,7 +697,7 @@ export async function confirmAction(
     if (!fituneResult.ok) {
       // Supabase ya está OK; FitTune no. Dejamos la row en 'fitune_pending'
       // para que Fátima pueda darle "Reintentar" desde /bandeja una vez que
-      // Mel regenere la sesión (o lo que sea que haya fallado se resuelva).
+      // se regenere la sesión o se resuelva lo que falló.
       console.warn(
         "[confirmAction] FitTune falló, marcando fitune_pending:",
         fituneResult.error,
@@ -949,14 +943,9 @@ async function retryCombo(
 export async function retryFitune(
   pendingId: string,
   /**
-   * Override opcional del payload guardado en BD. Hoy se usa SOLO para combo:
-   * el ComboCard manda los valores actuales del form (incluyendo las
-   * ediciones que Fátima hizo después del confirm original), porque los
-   * pasos failed pueden tener datos distintos a los originales — por ejemplo
-   * cambió la hora de la reserva o la clase. Sin este override, el retry
-   * reusaba el `confirm_payload` viejo y volvía a fallar con los mismos
-   * datos. Cuando viene, se persiste a BD para que los próximos retries
-   * también usen los valores corregidos.
+   * Valores actuales del form, solo para combo. Permite corregir los datos que
+   * causaron la falla (ej. la hora) antes de reintentar; si no, se repetiría el
+   * mismo error. Se persiste para que los siguientes reintentos también los usen.
    */
   comboOverride?: ConfirmComboPayload
 ): Promise<{ ok: boolean; error?: string }> {

@@ -3,9 +3,8 @@
  *
  * A diferencia de /api/sync/cron (red de seguridad que solo destraba jobs
  * atascados), este SÍ inicia una corrida nueva. Lo invoca un schedule de QStash
- * cada hora (ver scripts/setup-sync-schedule.ts). Decisión de Mel 2026-06-16:
- * sync automático cada hora 24/7 en plan Hobby → por eso QStash (los crons de
- * Vercel en Hobby corren solo 1×/día) en vez de vercel.json.
+ * (ver scripts/setup-sync-schedule.ts). Se usa QStash y no vercel.json porque
+ * los crons de Vercel en plan Hobby corren solo 1×/día.
  *
  * No solapa: si ya hay un job 'running' (un sync manual o la corrida horaria
  * anterior aún en curso), NO arranca otro.

@@ -39,8 +39,8 @@ const RANGE_DAYS = Number.parseInt(process.env.FITUNE_BOOKINGS_RANGE_DAYS ?? "14
  *  PAST_DAYS de la página de agenda (hoy 45). Override por env. */
 const PAST_RANGE_DAYS = Number.parseInt(process.env.FITUNE_BOOKINGS_PAST_DAYS ?? "45", 10);
 
-// IDs de Metabase del reporte de reservas (capturados del request real de Mel,
-// 2026-06-10). dashcard=401, card=378, dashboard=75, provider=23353. Estables;
+// IDs de Metabase del reporte de reservas:
+// dashcard=401, card=378, dashboard=75, provider=23353. Estables;
 // override por env si FitTune los cambia. El interceptor de red queda como backup.
 const ENV_DASHCARD = process.env.FITUNE_BOOKINGS_DASHCARD || "401";
 const ENV_CARD = process.env.FITUNE_BOOKINGS_CARD || "378";
@@ -115,7 +115,7 @@ interface MetabaseIds {
  * Abre el filtro "Fecha de la clase" y selecciona un rango específico
  * (startISO..endISO) vía flatpickr. Devuelve true si aplicó el rango.
  *
- * El picker es flatpickr (clases estables, confirmado por el DOM real de Mel).
+ * El picker es flatpickr (clases estables).
  * Cada día es `.flatpickr-day[aria-label="Junio 10, 2026"]` → clickeamos por
  * aria-label EXACTO (sin adivinar posiciones ni leer el header). Navegación de
  * mes con `.flatpickr-next-month`. Botón "Aplicar" en `.v-date-footer`.

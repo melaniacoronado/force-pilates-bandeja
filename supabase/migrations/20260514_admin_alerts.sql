@@ -3,11 +3,11 @@
 --
 -- 1) push_subscriptions.is_admin → marca un dispositivo como receptor de
 --    alertas técnicas (sesión FitTune expirada, errores del sistema, etc).
---    Solo Mel debería tenerlo en true. Fátima recibe solo las notifs de
---    nuevos mensajes (donde is_admin se ignora).
+--    El resto recibe solo las notifs de nuevos mensajes (donde
+--    is_admin se ignora).
 --
 -- 2) fitune_sessions.last_alert_at → timestamp del último push enviado por
---    "sesión expirada". Sirve como throttle — no queremos spammear a Mel
+--    "sesión expirada". Sirve como throttle — evita un push
 --    cada vez que un confirm falla durante una expiración (puede haber
 --    varios confirms en cola).
 -- ============================================================================

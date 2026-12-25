@@ -1,5 +1,5 @@
 -- Tabla para guardar el storageState de Playwright (cookies + localStorage)
--- capturado manualmente desde la laptop de Mel, para que Vercel arranque ya logueado
+-- capturado manualmente desde una IP residencial, para que Vercel arranque ya logueado
 -- en admin.fitune.io y evite el challenge de Cloudflare Turnstile.
 --
 -- Una sola row (id = 1) que se hace UPSERT cada vez que se re-captura.

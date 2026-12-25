@@ -7,7 +7,7 @@
  * (tablas `coaches` y `slot_coaches`, ver 20260613_class_coaches.sql) y se
  * edita desde la agenda.
  *
- * Decisiones de Mel (2026-06-13):
+ * Reglas:
  *   • Coach por HORARIO (slot), no por día completo.
  *   • Asignación por FECHA concreta (clave fecha+hora) — cada día se asigna
  *     por separado, no hay plantilla semanal.

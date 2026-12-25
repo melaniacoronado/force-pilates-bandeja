@@ -2,7 +2,7 @@
  * browser.ts
  * Setup del browser para el ejecutor de FitTune.
  *
- * Arquitectura (post 2026-06-11):
+ * Arquitectura:
  *  - En DEV (NODE_ENV=development): Playwright local headless.
  *  - En PROD (Vercel): un browser-cloud via CDP — browser headed en IP
  *    residencial con stealth para pasar Cloudflare Turnstile. Dos proveedores:
@@ -15,7 +15,7 @@
  * Por qué un browser-cloud (sea Steel o Browserbase):
  *  - admin.fitune.io está detrás de Cloudflare Turnstile.
  *  - El cookie `cf_clearance` está bindeado a la IP que lo generó. Aunque
- *    capturemos el storageState desde la Mac de Mel (IP residencial), Cloudflare
+ *    capturemos el storageState desde una IP residencial, Cloudflare
  *    lo rechaza cuando Vercel intenta usarlo desde IPs de datacenter.
  *  - Estos servicios corren browsers headed en IPs residenciales con stealth,
  *    así que Cloudflare los trata como humano y nos dejan pasar.

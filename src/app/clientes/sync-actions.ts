@@ -179,8 +179,7 @@ async function sendCombinedPush(
     crChanged === 0 &&
     failed.length === 0
   ) {
-    // Antes esto iba solo a admin. Ahora va a TODOS para avisar que la sync
-    // terminó aunque no haya cambios nuevos.
+    // Se avisa a todos que la sync terminó, aunque no haya cambios.
     await sendPushToFatima({
       title: "✅ Sincronización terminada",
       body: "Sin cambios nuevos — ya estás al día.",

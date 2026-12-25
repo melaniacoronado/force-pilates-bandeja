@@ -2,7 +2,7 @@
 -- 20260612_sync_jobs.sql
 -- Job de sincronización para correr el sync EN EL SERVIDOR (no client-driven).
 --
--- Motivación (pedido de Mel 2026-06-12): hoy el sync lo orquesta el navegador,
+-- Motivación: hoy el sync lo orquesta el navegador,
 -- así que si Fátima cierra o manda la app a segundo plano, se corta. Con un job
 -- en BD + un endpoint que se auto-encadena (/api/sync/tick), el proceso avanza
 -- solo aunque la app esté cerrada.

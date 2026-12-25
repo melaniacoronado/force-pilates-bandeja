@@ -4,7 +4,7 @@
  *   Analítica → Reportes → "Detalles de contacto"
  *   URL: https://admin.fitune.io/admin/app/custom-reports/contact-details
  *
- * Camino PRINCIPAL (2026-06-09): API de embed de Metabase, NO scraping.
+ * Camino PRINCIPAL: API de embed de Metabase, NO scraping.
  *   El reporte es un dashboard de Metabase embebido en un iframe. Su export CSV
  *   ("..." → "Download results" → .csv → Download) pega a:
  *     https://fitune.metabaseapp.com/api/embed/dashboard/{JWT}/dashcard/1383/card/719/csv?parameters=...&format_rows=true
@@ -42,7 +42,7 @@ import { getMexicoToday } from "@/lib/dates";
 const BASE = "https://admin.fitune.io/admin";
 const REPORT_PATH = "/app/custom-reports/contact-details";
 
-/** Opciones exactas del dropdown de fecha (de la captura de Mel). */
+/** Opciones exactas del dropdown de fecha. */
 const KNOWN_RANGES = [
   "Hoy",
   "Ayer",
@@ -98,13 +98,13 @@ async function selectDateRange(
 ): Promise<{ ok: boolean; changed: boolean }> {
   try {
     // El trigger del filtro en FitTune (Vue) es <a id="toggle-ranges">
-    // (confirmado por Mel en DevTools). Está en el documento PRINCIPAL — el grid
+    // y está en el documento PRINCIPAL — el grid
     // sí vive en el iframe de Metabase, pero el filtro de fecha no.
     const toggle = page.locator("#toggle-ranges");
 
     // FitTune RECUERDA el filtro del reporte. Si el trigger ya muestra el rango
     // deseado, no hace falta abrir el dropdown ni clickear nada (y evitamos el
-    // warning falso). Confirmado por Mel: la opción es exactamente "30 días
+    // warning falso). La opción es exactamente "30 días
     // anteriores" y persiste entre sesiones.
     try {
       const current = (await toggle.first().textContent({ timeout: 4_000 })) ?? "";
@@ -243,7 +243,7 @@ async function scrapeReportTable(ctx: Page | Frame): Promise<ScrapeResult> {
     const txt = (el: Element | null) =>
       (el?.textContent || "").replace(/\s+/g, " ").trim();
 
-    // ── Estrategia 1: DataGrid de FitTune (la real, confirmada por Mel) ───────
+    // ── Estrategia 1: DataGrid de FitTune (la principal) ──────────────────────
     // Es un grid virtualizado: cada celda es role="gridcell" con
     // data-column-id="<nombre de columna>", dentro de un role="row" con
     // data-dataset-index="<n>". El grid está partido en "quadrants" (pinned #
@@ -559,7 +559,7 @@ async function scrollGrid(
 const MB_DASHCARD = process.env.FITUNE_CONTACTS_DASHCARD ?? "1383";
 const MB_CARD = process.env.FITUNE_CONTACTS_CARD ?? "719";
 // Query `parameters` (los filtros enabled, todos null) — copiado tal cual del
-// request real (2026-06-09). Doble-encodeado a propósito (así viaja en la URL).
+// request real. Doble-encodeado a propósito (así viaja en la URL).
 const MB_PARAMS =
   "%7B%22mes_de_cumplea%25C3%25B1os%22%3Anull%2C%22nombre%22%3Anull%2C%22correo%22%3Anull%2C%22segmento%22%3Anull%2C%22origen_de_prospecto%22%3Anull%2C%22estado_de_exenci%25C3%25B3n_de_responsabilidad%22%3Anull%2C%22compr%25C3%25B3_oferta_inicial%22%3Anull%2C%22membres%25C3%25ADas_activas%22%3Anull%7D";
 

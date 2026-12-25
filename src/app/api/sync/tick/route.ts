@@ -27,9 +27,8 @@ export async function POST(req: NextRequest) {
 
   // El secreto puede venir en el header (fetch directo) o en el body (QStash).
   const secret = req.headers.get("x-sync-secret") ?? bodySecret;
-  // Antes era `secret !== process.env.SYNC_SECRET`: con la variable ausente la
-  // comparación quedaba `undefined !== undefined` → false y el endpoint se
-  // abría solo. secretsMatch falla cerrado y compara en tiempo constante.
+  // secretsMatch falla cerrado si la variable no existe (un `!==` directo
+  // dejaría pasar undefined contra undefined) y compara en tiempo constante.
   if (!secretsMatch(secret, process.env.SYNC_SECRET)) {
     return new NextResponse("unauthorized", { status: 401 });
   }
