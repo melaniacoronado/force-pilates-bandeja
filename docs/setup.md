@@ -101,6 +101,14 @@ Use `https://xxx.ngrok-free.app/api/whatsapp/webhook` as the callback URL. The w
 
 ## 4. FitTune executor
 
+Without a FitTune account, keep demo mode on and skip this section and [section 6](#6-scheduled-sync). The FitTune step is simulated; everything else is real.
+
+```bash
+NEXT_PUBLIC_DEMO_MODE=true
+```
+
+It is resolved at build time, so changing it in Vercel needs a redeploy. To drive a real account, set it to `false` and add:
+
 ```bash
 FITUNE_EMAIL=staff@your-studio.com
 FITUNE_PASSWORD=…

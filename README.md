@@ -2,9 +2,9 @@
 
 **A WhatsApp message becomes a booking in the studio's management platform with one tap.**
 
-A production tool built for [Force Pilates Studio](https://www.instagram.com/forcepilatesstudio/) (Monterrey, MX). Clients book by sending DMs. The studio runs on FitTune, which has no public API. This closes the gap: the owner forwards a message, an LLM turns it into a typed action, and a headless browser completes it in FitTune.
+Built for [Force Pilates Studio](https://www.instagram.com/forcepilatesstudio/) (Monterrey, MX). Clients booked by sending DMs. The studio ran on FitTune, which has no public API. This closed the gap: the owner forwarded a message, an LLM turned it into a typed action, and a headless browser completed it in FitTune.
 
-Running in production since May 2026, handling the studio's real client base.
+> **Status: demo.** It went live in May 2026 with the studio's real client base. The studio's FitTune account has since been closed, so the app now runs in [demo mode](#demo-mode): intake, parsing, the inbox and the database are real, and only the FitTune step is simulated. The Playwright executor is still in the repo.
 
 [![CI](https://github.com/melaniacoronado/force-pilates-bandeja/actions/workflows/ci.yml/badge.svg)](https://github.com/melaniacoronado/force-pilates-bandeja/actions/workflows/ci.yml)
 ![Next.js](https://img.shields.io/badge/Next.js-14-black?logo=next.js)
@@ -85,6 +85,14 @@ Authorization lives in the database rather than in the app, because the app isn'
 
 So the staff list is a table, and every RLS policy asks the same question through a `SECURITY DEFINER` function with a pinned `search_path`. Postgres and the app authorize against one list, and a view that would otherwise bypass RLS entirely runs as `security_invoker`. Every check fails closed: a missing row, a missing variable or an unreachable database denies access instead of granting it.
 
+### Demo mode
+
+An automation outlives the account it automates. `NEXT_PUBLIC_DEMO_MODE=true` swaps the FitTune step for a simulated one with the same contract, so confirm, combo progress and push notifications run through the same code as before.
+
+- The switch sits inside the executor's three actions, so nothing upstream knows the difference. Class times are still validated against the schedule first; a bad one is rejected in demo too.
+- The function that opens the browser refuses to run in demo mode. A code path that forgets to check stops there instead of reaching FitTune.
+- The UI says so: a banner on the inbox, clients and schedule screens, "simulated" in the confirmation, and `{"simulated": true}` stored on the action. The sync button is hidden and scheduled runs are skipped.
+
 ## Stack
 
 | | |
@@ -99,7 +107,7 @@ So the staff list is a table, and every RLS policy asks the same question throug
 
 ## Running it locally
 
-Requires Node 20+, a Supabase project and a Google AI Studio key. WhatsApp and FitTune credentials are only needed for the parts that talk to them.
+Requires Node 20+, a Supabase project and a Google AI Studio key. WhatsApp credentials are only needed for the intake path. `.env.example` turns demo mode on, so no FitTune account is needed.
 
 ```bash
 npm install
@@ -133,6 +141,7 @@ src/
 ├── lib/
 │   ├── parser.ts         # Gemini prompt + validation
 │   ├── catalog.ts        # packages, classes, prices — single source of truth
+│   ├── demo.ts           # demo mode switch + simulated FitTune step
 │   ├── fitune/           # Playwright executor + the four syncs
 │   ├── auth/             # allowlist, session guards, secret comparison
 │   └── supabase/         # browser · server · middleware clients
@@ -149,6 +158,7 @@ supabase/
 
 Honest about what this is: a tool for one studio, not a product.
 
+- **No live FitTune account.** The executor and the syncs can't be exercised end to end anymore; what runs today is demo mode.
 - **Single tenant.** The catalog, class schedule and price list are Force's, in `catalog.ts`.
 - **Spanish only**, which is what the clients write in.
 - **Coupled to FitTune's DOM.** A redesign on their side breaks the executor. Selectors are centralized and failures are visible rather than silent, which is the mitigation available without an API.
